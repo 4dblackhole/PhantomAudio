@@ -62,6 +62,13 @@ struct BusId
     friend bool operator==(const BusId&, const BusId&) = default;
 };
 
+struct EffectId
+{
+    std::uint32_t slot{};
+    std::uint32_t generation{};
+    friend bool operator==(const EffectId&, const EffectId&) = default;
+};
+
 // ---- Output and devices --------------------------------------------------------------------------------------------
 
 enum class OutputKind : std::uint8_t
@@ -112,6 +119,12 @@ struct StreamInfo
 // device or the stream changes: the sound of clock value C is heard at the same time on the system clock whichever
 // stream plays it. To keep that, the clock skips frames when a stream is late and stands still, playing silence, when
 // a stream is early.
+//
+// The clock starts at 0 again only when the mixer's rate changes, for a clock value counts frames at that rate:
+// - SetSampleRate to another rate than the mixer's, also while voices are live;
+// - a stream that opens while no voice is live (SetOutput, SetDevice, SetBlockFrames, a device that came or went) and
+//   whose rate is another one. While a voice is live the new stream is asked for the mixer's rate instead.
+// Every voice ends and every fade point goes with it; sounds, buses and effects stay as they are. ClockEpoch goes up.
 
 // No time given, for a voice's start or end.
 inline constexpr std::uint64_t NoClock = ~std::uint64_t{0};
@@ -152,6 +165,38 @@ struct PcmMemory
     void* owner{}; // the program's, handed to `release` untouched
 };
 
+// Whether something the program gives piece by piece can be played.
+enum class Readiness : std::uint32_t
+{
+    Waiting,
+    Ready,
+    Failed,
+};
+
+// A long sound whose samples the program gives piece by piece, from a file it decodes for one. The library keeps about
+// two seconds of it and asks for more on a thread of its own, one per stream: `prepare` and `read` are called there,
+// one at a time, and may lock or wait. The mixer never waits for them: samples that are not there in time are silence,
+// and the sound goes on in time.
+//
+// A stream has one voice: another Play ends the one before. The program is asked for frames of the stream only, never
+// past its end.
+struct PcmStream
+{
+    std::uint64_t frames{};
+    std::uint32_t channels{};
+    std::uint32_t sampleRate{};
+    // The sound is at `frame` now, or is to start there; called again and again, mostly with frames a little further on.
+    // Ready when enough is there for a start from it. Failed ends the stream: what plays goes on in silence.
+    Readiness (*prepare)(void* owner, std::uint64_t frame) noexcept {};
+    // Copies the samples from `frame` on that are there now, at most `frames` interleaved frames, and returns how many
+    // frames. It is asked for places ahead of prepare's and a little behind it.
+    std::uint32_t (*read)(void* owner, std::uint64_t frame, float* samples, std::uint32_t frames) noexcept {};
+    // Called once, on the thread that calls the System, when the two above will not be called any more: in
+    // ReleaseSound, or when the System shuts down. A stream that CreateStream refused stays the program's.
+    void (*release)(void* owner) noexcept {};
+    void* owner{}; // the program's, handed to the functions untouched
+};
+
 // ---- Voices --------------------------------------------------------------------------------------------------------
 
 struct VoiceStart
@@ -168,6 +213,31 @@ struct VoiceStart
     std::uint64_t startFrame{};
 };
 
+// ---- Effects -------------------------------------------------------------------------------------------------------
+
+// What an effect does to all that its bus plays, after the bus's volume, mute and fade points: a reverb rings on when
+// its bus goes silent. An effect starts with its parameter at the value named last here, where nothing is heard of it.
+enum class EffectKind : std::uint8_t
+{
+    // Takes away what lies above CutoffHz, 24 dB an octave. 22000.
+    LowPass,
+    // Takes away what lies below CutoffHz, 12 dB an octave. 10.
+    HighPass,
+    // Adds a room at WetDecibels; the sound itself stays as it is. SilentWetDecibels.
+    Reverb,
+};
+
+enum class EffectParameter : std::uint8_t
+{
+    // LowPass, HighPass: 10 to 22000, and below half of the stream's rate.
+    CutoffHz,
+    // Reverb: SilentWetDecibels to 20. At 0 the room holds about as much energy as the sound.
+    WetDecibels,
+};
+
+// The wet level at which nothing is left of a reverb.
+inline constexpr float SilentWetDecibels = -80.0F;
+
 // ---- The System ----------------------------------------------------------------------------------------------------
 
 struct Limits
@@ -177,6 +247,7 @@ struct Limits
     // Changes the program can make between two blocks.
     std::uint32_t commands{4096};
     std::uint32_t fadePoints{64};
+    std::uint32_t effects{64};
 };
 
 struct Config
@@ -195,7 +266,7 @@ struct Config
 // skipped or waited). The text lives during the call.
 using RecordSink = void (*)(void* context, const char* record);
 
-// Owns everything: the output, the mixer, the sounds, voices and buses. One thread makes it, calls it and ends it;
+// Owns everything: the output, the mixer, the sounds, voices, buses and effects. One thread makes it, calls it and ends it;
 // only BlockObserver runs elsewhere. It does not move.
 class System final
 {
@@ -226,6 +297,9 @@ public:
     [[nodiscard]] Result SetDevice(int index);
     // DeviceRate when none was asked for.
     [[nodiscard]] int RequestedSampleRate() const noexcept;
+    // Starts the mixer anew at that rate unless it is the mixer's already: the clock is 0 again, every voice ends and
+    // every fade point goes (see "The clock"). What leans on the clock is known to the program alone, so the program
+    // chooses the moment.
     [[nodiscard]] Result SetSampleRate(int sampleRate);
     [[nodiscard]] Result SetBlockFrames(std::uint32_t blockFrames);
 
@@ -240,10 +314,12 @@ public:
 
     // -- Sounds
     [[nodiscard]] Made<SoundId> CreateSound(const PcmMemory& pcm);
+    [[nodiscard]] Made<SoundId> CreateStream(const PcmStream& stream);
     // Stops the sound's voices (they fade out over a few blocks) and lets go of it once they ended.
     void ReleaseSound(SoundId sound);
 
     // -- Voices
+    // A refused Play or Restart changes nothing: what plays, or waits for its place in a stream, goes on.
     [[nodiscard]] Made<VoiceId> Play(SoundId sound, const VoiceStart& start);
     // Starts a live voice over, in place, on the same sound: the key changes. Refused for a voice that ended.
     [[nodiscard]] Made<VoiceId> Restart(VoiceId voice, const VoiceStart& start);
@@ -253,6 +329,10 @@ public:
     [[nodiscard]] Result SetPitch(VoiceId voice, float pitch);
     [[nodiscard]] Result SetDelay(VoiceId voice, std::uint64_t startClock, std::uint64_t endClock);
     [[nodiscard]] bool IsPlaying(VoiceId voice) const noexcept;
+    // Waiting from a Play or Restart of a stream until its samples from there are in the library, and an Update has seen
+    // it: the voice is silent till then, and what is set meanwhile holds. Failed when the stream failed: the voice goes on
+    // in silence, from its start too when that still waited, and ends where the stream does. Ready for every other voice.
+    [[nodiscard]] Readiness VoiceReadiness(VoiceId voice);
     [[nodiscard]] std::uint32_t LiveVoices() const noexcept;
 
     // -- Buses
@@ -264,6 +344,15 @@ public:
     // The bus's volume at a clock value: a step there, or a ramp to it from the point before.
     [[nodiscard]] Result AddBusFadePoint(BusId bus, std::uint64_t clock, float volume, bool ramp);
     [[nodiscard]] Result ClearBusFadePoints(BusId bus, std::uint64_t beginClock, std::uint64_t endClock);
+
+    // -- Effects
+    // Behind the effects the bus has already. An effect ends with its bus.
+    [[nodiscard]] Made<EffectId> AddEffect(BusId bus, EffectKind kind);
+    void RemoveEffect(EffectId effect);
+    // A bypassed effect leaves the sound as it is, forgets what it heard and costs nothing.
+    [[nodiscard]] Result SetEffectBypassed(EffectId effect, bool bypassed);
+    // Refused for a parameter the effect does not have. A value outside the range is taken as the nearest end of it.
+    [[nodiscard]] Result SetEffectParameter(EffectId effect, EffectParameter parameter, float value);
 
 private:
     struct State;

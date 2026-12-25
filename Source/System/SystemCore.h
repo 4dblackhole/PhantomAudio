@@ -8,6 +8,7 @@
 #include "Output/AudioOutput.h"
 #include "Output/AudioStreamHandover.h"
 #include "PhantomAudio.h"
+#include "Stream/StreamedSounds.h"
 #include "Support/ComApartment.h"
 #include "System/PacedSource.h"
 
@@ -118,6 +119,8 @@ public:
     [[nodiscard]] const AudioMixer* Mixer() const noexcept { return mixer_.get(); }
 
     [[nodiscard]] std::variant<SoundId, std::string> CreateSound(std::shared_ptr<IMixerSource> source);
+    // `stream` passed CheckPcmStream.
+    [[nodiscard]] std::variant<SoundId, std::string> CreateStream(const PcmStream& stream);
     // Stops every voice that plays the sound.
     void StopSound(SoundId sound);
     // Stops them too, and lets go of the source once the last of them has ended.
@@ -126,6 +129,8 @@ public:
     [[nodiscard]] std::variant<VoiceId, std::string> Play(SoundId sound, MixerVoiceStart start);
     // Starts a live voice over on its own source, in place.
     [[nodiscard]] std::variant<VoiceId, std::string> Restart(VoiceId voice, MixerVoiceStart start);
+    [[nodiscard]] std::optional<std::string> SetPaused(VoiceId voice, bool paused);
+    [[nodiscard]] Readiness VoiceReadiness(VoiceId voice);
 
 private:
     // A source the program holds by id. Shared with the voices that play it: a voice can outlast the program's hold.
@@ -188,6 +193,8 @@ private:
     // Sets the mixer to the stream's rate and starts the output on it. Nothing renders while this runs.
     [[nodiscard]] std::optional<std::string> StartOn(IAudioOutput& output, const AudioOutputStream& stream);
     void CloseOutput() noexcept;
+    // Stops every voice that plays the source.
+    void StopVoicesOf(const IMixerSource* source);
     // The sound an id names; null for a stale id.
     [[nodiscard]] Sound* Find(SoundId sound) noexcept;
     // Lets the mixer take back what ended and lets go of the sources nothing plays any more.
@@ -201,6 +208,8 @@ private:
     std::unique_ptr<AudioMixer> mixer_;
     std::vector<Sound> sounds_;
     std::vector<Playing> playing_;
+    // What fills the sounds that are streams. Their windows are in sounds_ and playing_ too.
+    StreamedSounds streams_;
     AudioStreamHandover handover_;
     // The stream that plays goes by a clock of its own: the mixer is read through paced_, at the pace the handover
     // gives. Set while no stream renders.
