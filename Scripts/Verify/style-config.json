@@ -1,0 +1,7 @@
+{
+ "dirs": ["Source", "include"],
+ "skip": ["/ThirdParty/", "/Vendor/"],
+ "allow": [],
+ "allow-reasons": {"enum-switch": ["small", "simple", "closed"], "mutable": ["counter", "lazy"]},
+ "allow-only": {"global-mutable": ["Source/Support/ContractFailure.cpp"]}
+}

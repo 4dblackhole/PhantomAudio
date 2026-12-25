@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="QA|x64">
+      <Configuration>QA</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{7D0B5C1E-3A52-4C6B-9E11-5A0F6C2B1A01}</ProjectGuid>
+    <RootNamespace>PhantomAudio</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <Import Project="..\Props\Configuration.props" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="..\Props\Compile.props" />
+  <PropertyGroup>
+    <OutDir>$(BaseOutputPath)lib\$(Platform)\$(Configuration)\</OutDir>
+    <PackageLibDir>$(PhantomAudioPackageDir)lib\$(Platform)\$(Configuration)\</PackageLibDir>
+    <TargetName>PhantomAudio</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(PhantomAudioRoot)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <!-- The symbols lie beside the library, where the linker looks for them. -->
+      <ProgramDataBaseFileName>$(OutDir)$(TargetName).pdb</ProgramDataBaseFileName>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="..\include\PhantomAudio.h" />
+    <ClInclude Include="Support\ComApartment.h" />
+    <ClInclude Include="Support\ContractFailure.h" />
+    <ClInclude Include="Support\UniqueHandle.h" />
+    <ClCompile Include="Support\ComApartment.cpp" />
+    <ClCompile Include="Support\ContractFailure.cpp" />
+    <ClCompile Include="Support\UniqueHandle.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- The package: all that a program which uses the library looks at. -->
+  <Target Name="MakePackage" AfterTargets="Build">
+    <Copy SourceFiles="$(PhantomAudioRoot)include\PhantomAudio.h" DestinationFolder="$(PhantomAudioPackageDir)include\" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(OutDir)$(TargetName).lib;$(OutDir)$(TargetName).pdb" DestinationFolder="$(PackageLibDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="QA|x64">
+      <Configuration>QA</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{7D0B5C1E-3A52-4C6B-9E11-5A0F6C2B1A02}</ProjectGuid>
+    <RootNamespace>PhantomAudioCpuTests</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <ConfigurationType>Application</ConfigurationType>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <Import Project="..\..\Props\Configuration.props" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="..\..\Props\Compile.props" />
+  <PropertyGroup>
+    <OutDir>$(BaseOutputPath)$(Platform)\$(Configuration)\</OutDir>
+    <TargetName>PhantomAudio.Cpu.Tests</TargetName>
+  </PropertyGroup>
+  <!-- The public header and the library come from the package, as every program that uses them has them; tests of the
+       inside also include what is in Source. -->
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(PhantomAudioPackageDir)include;$(PhantomAudioRoot)Source;$(PhantomAudioRoot)Tests;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <AdditionalDependencies>$(PhantomAudioPackageDir)lib\$(Platform)\$(Configuration)\PhantomAudio.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="CpuTestsMain.cpp" />
+    <ClCompile Include="ContractFailureTests.cpp" />
+    <ClCompile Include="PublicHeaderTests.cpp" />
+    <ClCompile Include="SupportTests.cpp" />
+    <ClInclude Include="..\TestTable.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Source\PhantomAudio.vcxproj">
+      <Project>{7D0B5C1E-3A52-4C6B-9E11-5A0F6C2B1A01}</Project>
+      <!-- Built first, but linked from the package. -->
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
