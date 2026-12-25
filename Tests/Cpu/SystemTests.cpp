@@ -2,6 +2,7 @@
 // block on this thread.
 #include "PhantomAudio.h"
 
+#include "TestAllocations.h"
 #include "TestTable.h"
 
 #include <algorithm>
@@ -274,6 +275,37 @@ namespace
         system.TakeRecords([](void* const context, const char*) { ++*static_cast<int*>(context); }, &lines);
         system.TakeRecords(nullptr, nullptr);
     }
+
+    // What every block goes through (the handover, the mixer, the observer) and what Update does around it.
+    void ABlockAsksNothingOfTheHeap(Checks& check)
+    {
+        Heard heard;
+        heard.samples.assign(static_cast<std::size_t>(Block) * 2, 0.0F);
+        const std::vector<float> ramp = Ramp(Block * 64);
+        int released = 0;
+        System system;
+        check(system.Start(OfflineConfig(heard)).failure == nullptr, "Offline starts");
+        const Made<SoundId> sound = system.CreateSound(Of(ramp, released));
+        const Made<BusId> bus = system.CreateBus(BusId{});
+        VoiceStart start;
+        start.bus = bus.id;
+        const Made<VoiceId> voice = system.Play(sound.id, start);
+        system.Update();
+        std::size_t asked = 0;
+        {
+            const AllocationWatch watch;
+            for (int update = 0; update < 16; ++update)
+            {
+                // Changes go through the mixer's command queue, which has its room from the start.
+                static_cast<void>(system.SetVolume(voice.id, update % 2 == 0 ? 0.5F : 1.0F));
+                static_cast<void>(system.SetBusVolume(bus.id, 0.75F));
+                system.Update();
+            }
+            asked = watch.Count();
+        }
+        check(asked == 0, "mixing blocks, with changes on the way, asks nothing of the heap");
+        check(system.IsPlaying(voice.id) && heard.blocks == 17, "and the voice played through them");
+    }
 } // namespace
 
 int TestSystem()
@@ -284,5 +316,6 @@ int TestSystem()
     RefusesWhatItCannotPlay(check);
     BusesShapeTheirVoices(check);
     AChangeOfStreamKeepsTheClock(check);
+    ABlockAsksNothingOfTheHeap(check);
     return check.Failures();
 }
