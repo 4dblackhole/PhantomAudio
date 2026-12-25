@@ -8,6 +8,8 @@
 #include "TestAllocations.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -17,6 +19,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -448,6 +451,12 @@ namespace
         bool ownClock{true};
         // How far from a whole frame of the saw a heard sample was at the most.
         double betweenFrames{};
+        // Blocks the device asks for in one Update.
+        int blocksPerUpdate{BlocksPerSecond};
+        // When set: every sample the device was given, and the pace of every block.
+        std::vector<float>* heard{}; // style-allow(raw-pointer-member): the test's, outlives the device
+        std::vector<double>* paces{}; // style-allow(raw-pointer-member): the test's, outlives the device
+        const SystemCore* core{}; // style-allow(raw-pointer-member): the test's, set before the first block
     };
 
     // An output that stands for a device with a clock of its own and plays as fast as Update is called: a second of
@@ -476,7 +485,7 @@ namespace
         }
         [[nodiscard]] AudioOutputChanges Update() override
         {
-            for (int block = 0; source_ != nullptr && block < BlocksPerSecond; ++block)
+            for (int block = 0; source_ != nullptr && block < listening_.blocksPerUpdate; ++block)
                 RenderBlock();
             return AudioOutputChanges{};
         }
@@ -492,7 +501,15 @@ namespace
             block.performanceCounterTicks = listening_.device.TicksAt(frames_);
             block.latencyFrames = DeviceLatency;
             source_->Render(block);
-            Listen();
+            if (listening_.heard != nullptr)
+            {
+                listening_.heard->insert(listening_.heard->end(), samples_.begin(), samples_.end());
+                listening_.paces->push_back(listening_.core->ClockPace());
+            }
+            else
+            {
+                Listen();
+            }
             frames_ += BlockFrames;
         }
 
@@ -616,6 +633,182 @@ namespace
         Check(listening.lines.size() > static_cast<std::size_t>(Seconds - 2) * BlocksPerSecond && listening.betweenFrames == 0.0,
               "and what it plays is the timeline's samples, none between two frames");
     }
+
+    // ---- A stream and a reverb under a pace that changes ----
+
+    // The program's side of a streamed sound: bursts of a tone, a quarter of every second, so that a room rings on
+    // in between.
+    struct ToneStream
+    {
+        static constexpr std::uint64_t Frames = 40ULL * Rate;
+
+        static Readiness Prepare(void*, std::uint64_t) noexcept { return Readiness::Ready; }
+        static std::uint32_t Read(void* const owner, const std::uint64_t frame, float* const samples, const std::uint32_t frames) noexcept
+        {
+            const auto given = static_cast<std::uint32_t>(std::min<std::uint64_t>(frames, Frames - std::min(frame, Frames)));
+            for (std::uint32_t index = 0; index < given; ++index)
+            {
+                const std::uint64_t at = frame + index;
+                const bool sounds = at % Rate < Rate / 4;
+                const auto value = sounds ? static_cast<float>(0.5 * std::sin(2.0 * std::numbers::pi * 440.0 * static_cast<double>(at % Rate) / Rate)) : 0.0F;
+                samples[static_cast<std::size_t>(index) * 2] = value;
+                samples[static_cast<std::size_t>(index) * 2 + 1] = value;
+            }
+            auto& self = *static_cast<ToneStream*>(owner);
+            std::uint64_t before = self.readTo.load(std::memory_order_relaxed);
+            while (before < frame + given && !self.readTo.compare_exchange_weak(before, frame + given, std::memory_order_relaxed)) {}
+            return given;
+        }
+        [[nodiscard]] PcmStream Stream() noexcept
+        {
+            return PcmStream{.frames = Frames, .channels = 2, .sampleRate = Rate, .prepare = &Prepare, .read = &Read, .release = nullptr, .owner = this};
+        }
+        // Whether the stream was read up to `frame`, within five seconds.
+        [[nodiscard]] bool WaitUntilReadTo(const std::uint64_t frame) const
+        {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (readTo.load(std::memory_order_relaxed) < std::min(frame, Frames))
+            {
+                if (std::chrono::steady_clock::now() > until)
+                    return false;
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+            }
+            return true;
+        }
+
+        // The furthest frame the library has asked for.
+        std::atomic<std::uint64_t> readTo{};
+    };
+
+    struct RoomMix
+    {
+        std::vector<float> heard;
+        std::vector<double> paces;
+    };
+
+    // A System plays the streamed tone into a bus with a reverb on the test's device, and the device keeps all it gets.
+    [[nodiscard]] RoomMix MixAStreamInARoom(const double partsPerMillion, const bool ownClock, const int seconds)
+    {
+        constexpr int BlocksPerUpdate = 10;
+        RoomMix mix;
+        mix.heard.reserve(static_cast<std::size_t>(seconds) * Rate * 2);
+        mix.paces.reserve(static_cast<std::size_t>(seconds) * BlocksPerSecond);
+        Listening listening{.device = DeviceClock{partsPerMillion / 1e6}, .sawStartClock = 0, .lines = {}, .ownClock = ownClock};
+        listening.blocksPerUpdate = BlocksPerUpdate;
+        listening.heard = &mix.heard;
+        listening.paces = &mix.paces;
+        ToneStream tone;
+        SystemCore core([&listening](const OutputKind kind) -> std::unique_ptr<IAudioOutput> {
+            if (kind == OutputKind::Wasapi)
+                return std::make_unique<FastDeviceOutput>(listening);
+            return CreateAudioOutput(kind);
+        });
+        listening.core = &core;
+        SystemSettings settings;
+        settings.blockFrames = BlockFrames;
+        settings.limits.voices = 4;
+        Check(!core.Start(settings).has_value(), "a System starts on the device");
+        AudioMixer& mixer = *core.Mixer();
+        const std::variant<BusId, std::string> bus = mixer.CreateBus(BusId{});
+        Check(std::holds_alternative<BusId>(bus), "a bus is made");
+        const std::variant<EffectId, std::string> room = mixer.AddEffect(std::get<BusId>(bus), EffectKind::Reverb);
+        const bool rings = std::holds_alternative<EffectId>(room) &&
+                           !mixer.SetEffectParameter(std::get<EffectId>(room), EffectParameter::WetDecibels, -6.0F).has_value();
+        Check(rings, "the bus gets a reverb");
+        const std::variant<SoundId, std::string> sound = core.CreateStream(tone.Stream());
+        // The window holds the sound's start before the voice is started: the start is the clock's, not the supply's.
+        Check(std::holds_alternative<SoundId>(sound) && tone.WaitUntilReadTo(Rate / 2), "the stream's start is read");
+        MixerVoiceStart start;
+        start.bus = std::get<BusId>(bus);
+        start.startClock = Rate / 10;
+        const std::variant<VoiceId, std::string> voice = core.Play(std::get<SoundId>(sound), start);
+        Check(std::holds_alternative<VoiceId>(voice) && core.VoiceReadiness(std::get<VoiceId>(voice)) == Readiness::Ready,
+              "the streamed voice starts by its start clock");
+        bool supplied = true;
+        for (int update = 0; update < seconds * BlocksPerSecond / BlocksPerUpdate; ++update)
+        {
+            // No block is mixed before its samples are in the window: the device plays as fast as it is updated.
+            supplied = supplied && tone.WaitUntilReadTo(core.Clock() + Rate / 4);
+            core.Update();
+        }
+        Check(supplied, "the supply keeps ahead of the device");
+        core.ReleaseSound(std::get<SoundId>(sound));
+        core.Update();
+        for (const std::string& record : core.TakeRecords())
+            Check(record.find("ran out") == std::string::npos, "the stream never runs out: " + record);
+        core.Shutdown();
+        return mix;
+    }
+
+    // Gives recorded frames one after the other, as a mixer gives its timeline.
+    class RecordedSource final : public IAudioOutputSource
+    {
+    public:
+        explicit RecordedSource(const std::vector<float>& samples) : samples_(samples) {}
+
+        void Render(const AudioOutputBlock& block) noexcept override
+        {
+            for (std::size_t sample = 0; sample < static_cast<std::size_t>(block.frames) * 2; ++sample)
+                block.samples[sample] = at_ + sample < samples_.size() ? samples_[at_ + sample] : 0.0F;
+            at_ += static_cast<std::size_t>(block.frames) * 2;
+        }
+
+    private:
+        // The test's; it outlives this.
+        const std::vector<float>& samples_;
+        std::size_t at_{};
+    };
+
+    // The mixer does not know of the pace: a paced stream asks it for a frame more or less now and then, and what
+    // it mixes (a stream's window, a reverb's tail) must be the timeline it mixes for any other stream. So what a
+    // paced device hears is what a stream without a pace heard, read at the paced device's paces.
+    void TestStreamAndReverbUnderAPace()
+    {
+        constexpr int Seconds = 30;
+        const RoomMix plain = MixAStreamInARoom(0.0, false, Seconds);
+        const RoomMix paced = MixAStreamInARoom(100.0, true, Seconds);
+        const std::size_t blocks = static_cast<std::size_t>(Seconds) * BlocksPerSecond;
+        const bool whole = plain.heard.size() == blocks * BlockFrames * 2 && paced.heard.size() == plain.heard.size() && paced.paces.size() == blocks;
+        Check(whole, "both devices were given every block");
+        if (!whole)
+            return;
+        Check(std::ranges::all_of(plain.paces, [](const double pace) { return pace == 1.0; }), "the stream without a clock of its own has no pace");
+        const auto [slowest, fastest] = std::ranges::minmax_element(paced.paces);
+        Check(*slowest < 1.0 - 50e-6 && *fastest <= 1.0, "the paced stream's pace changes while the clock is learned");
+
+        // The tone and its room are there: sound in the bursts, and a tail in the silence after them.
+        double burst = 0.0, tail = 0.0;
+        for (std::size_t frame = 0; frame < static_cast<std::size_t>(Rate); ++frame)
+        {
+            const double value = plain.heard[(static_cast<std::size_t>(Rate) * 5 + Rate / 10 + frame) * 2];
+            (frame < static_cast<std::size_t>(Rate) / 4 ? burst : tail) += value * value;
+        }
+        Check(burst > 100.0 && tail > burst * 1e-4, "the stream is heard and its room rings on after it");
+
+        RecordedSource timeline(plain.heard);
+        PacedSource reader;
+        reader.Begin(BlockFrames);
+        std::vector<float> expected(static_cast<std::size_t>(BlockFrames) * 2);
+        double furthest = 0.0;
+        std::size_t differing = 0;
+        for (std::size_t block = 0; block < blocks; ++block)
+        {
+            AudioOutputBlock asked;
+            asked.samples = expected;
+            asked.frames = BlockFrames;
+            reader.Render(timeline, asked, paced.paces[block]);
+            for (std::size_t sample = 0; sample < expected.size(); ++sample)
+            {
+                const double off = std::abs(static_cast<double>(expected[sample]) - paced.heard[block * expected.size() + sample]);
+                furthest = std::max(furthest, off);
+                differing += off != 0.0 ? 1 : 0;
+            }
+        }
+        std::cout << "a streamed tone in a reverb, 30 s on a device 100 ppm off (pace " << PartsPerMillion(*slowest) << " to "
+                  << PartsPerMillion(*fastest) << " ppm): " << differing << " samples differ from the unpaced timeline read at those paces, by "
+                  << furthest << " at the most\n";
+        Check(differing == 0, "under a changing pace the stream's window and the reverb's tail give the same timeline, sample for sample");
+    }
 } // namespace
 
 int TestClockPace()
@@ -628,5 +821,6 @@ int TestClockPace()
     TestPacedSource();
     TestTenMinutesOnADevice();
     TestAStreamWithoutItsOwnClock();
+    TestStreamAndReverbUnderAPace();
     return failureCount;
 }
