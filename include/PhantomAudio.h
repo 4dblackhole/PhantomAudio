@@ -62,6 +62,13 @@ struct BusId
     friend bool operator==(const BusId&, const BusId&) = default;
 };
 
+struct EffectId
+{
+    std::uint32_t slot{};
+    std::uint32_t generation{};
+    friend bool operator==(const EffectId&, const EffectId&) = default;
+};
+
 // ---- Output and devices --------------------------------------------------------------------------------------------
 
 enum class OutputKind : std::uint8_t
@@ -198,6 +205,31 @@ struct VoiceStart
     std::uint64_t startFrame{};
 };
 
+// ---- Effects -------------------------------------------------------------------------------------------------------
+
+// What an effect does to all that its bus plays, after the bus's volume, mute and fade points: a reverb rings on when
+// its bus goes silent. An effect starts with its parameter at the value named last here, where nothing is heard of it.
+enum class EffectKind : std::uint8_t
+{
+    // Takes away what lies above CutoffHz, 24 dB an octave. 22000.
+    LowPass,
+    // Takes away what lies below CutoffHz, 12 dB an octave. 10.
+    HighPass,
+    // Adds a room at WetDecibels; the sound itself stays as it is. SilentWetDecibels.
+    Reverb,
+};
+
+enum class EffectParameter : std::uint8_t
+{
+    // LowPass, HighPass: 10 to 22000, and below half of the stream's rate.
+    CutoffHz,
+    // Reverb: SilentWetDecibels to 20. At 0 the room holds about as much energy as the sound.
+    WetDecibels,
+};
+
+// The wet level at which nothing is left of a reverb.
+inline constexpr float SilentWetDecibels = -80.0F;
+
 // ---- The System ----------------------------------------------------------------------------------------------------
 
 struct Limits
@@ -207,6 +239,7 @@ struct Limits
     // Changes the program can make between two blocks.
     std::uint32_t commands{4096};
     std::uint32_t fadePoints{64};
+    std::uint32_t effects{64};
 };
 
 struct Config
@@ -225,7 +258,7 @@ struct Config
 // skipped or waited). The text lives during the call.
 using RecordSink = void (*)(void* context, const char* record);
 
-// Owns everything: the output, the mixer, the sounds, voices and buses. One thread makes it, calls it and ends it;
+// Owns everything: the output, the mixer, the sounds, voices, buses and effects. One thread makes it, calls it and ends it;
 // only BlockObserver runs elsewhere. It does not move.
 class System final
 {
@@ -298,6 +331,15 @@ public:
     // The bus's volume at a clock value: a step there, or a ramp to it from the point before.
     [[nodiscard]] Result AddBusFadePoint(BusId bus, std::uint64_t clock, float volume, bool ramp);
     [[nodiscard]] Result ClearBusFadePoints(BusId bus, std::uint64_t beginClock, std::uint64_t endClock);
+
+    // -- Effects
+    // Behind the effects the bus has already. An effect ends with its bus.
+    [[nodiscard]] Made<EffectId> AddEffect(BusId bus, EffectKind kind);
+    void RemoveEffect(EffectId effect);
+    // A bypassed effect leaves the sound as it is, forgets what it heard and costs nothing.
+    [[nodiscard]] Result SetEffectBypassed(EffectId effect, bool bypassed);
+    // Refused for a parameter the effect does not have. A value outside the range is taken as the nearest end of it.
+    [[nodiscard]] Result SetEffectParameter(EffectId effect, EffectParameter parameter, float value);
 
 private:
     struct State;

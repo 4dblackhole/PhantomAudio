@@ -257,6 +257,33 @@ namespace
         check(system.SetBusVolume(bus.id, 1.0F).failure != nullptr, "a destroyed bus is refused");
     }
 
+    void EffectsChangeTheirBus(Checks& check)
+    {
+        Heard heard;
+        heard.samples.assign(static_cast<std::size_t>(Block) * 2, 0.0F);
+        const std::vector<float> ramp = Ramp(Block * 64);
+        int released = 0;
+        System system;
+        check(Says(system.AddEffect(BusId{}, EffectKind::LowPass).failure, "not running"), "a System that is not running has no effects");
+        check(system.Start(OfflineConfig(heard)).failure == nullptr, "Offline starts");
+        const Made<SoundId> sound = system.CreateSound(Of(ramp, released));
+        const Made<EffectId> effect = system.AddEffect(BusId{}, EffectKind::HighPass);
+        check(effect.failure == nullptr, "an effect is added to the master");
+        check(system.SetEffectParameter(effect.id, EffectParameter::CutoffHz, 20000.0F).failure == nullptr, "its cutoff is set");
+        check(system.SetEffectParameter(effect.id, EffectParameter::WetDecibels, 0.0F).failure != nullptr, "it has no wet level");
+        check(system.Play(sound.id, VoiceStart{}).failure == nullptr, "a voice plays");
+        for (int update = 0; update < 8; ++update)
+            system.Update();
+        check(std::abs(heard.samples[0]) < ramp[static_cast<std::size_t>(Block) * 7 * 2] * 0.1F, "a high-pass takes the slow ramp away");
+        check(system.SetEffectBypassed(effect.id, true).failure == nullptr, "it is bypassed");
+        for (int update = 0; update < 4; ++update)
+            system.Update();
+        check(HeardFrom(heard, ramp, static_cast<std::uint32_t>(system.Clock()) - Block), "and the ramp is heard as it is");
+        system.RemoveEffect(effect.id);
+        check(system.SetEffectBypassed(effect.id, false).failure != nullptr, "a removed effect is refused");
+        check(system.AddEffect(BusId{7, 7}, EffectKind::Reverb).failure != nullptr, "so is a bus that is not there");
+    }
+
     void AChangeOfStreamKeepsTheClock(Checks& check)
     {
         Heard heard;
@@ -315,6 +342,7 @@ int TestSystem()
     PlaysASoundFromMemory(check);
     RefusesWhatItCannotPlay(check);
     BusesShapeTheirVoices(check);
+    EffectsChangeTheirBus(check);
     AChangeOfStreamKeepsTheClock(check);
     ABlockAsksNothingOfTheHeap(check);
     return check.Failures();

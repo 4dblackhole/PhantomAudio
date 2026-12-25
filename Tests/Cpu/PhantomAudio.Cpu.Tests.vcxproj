@@ -50,6 +50,7 @@
     <ClInclude Include="AudioOutputTests.h" />
     <ClCompile Include="DeviceSampleWriterTests.cpp" />
     <ClInclude Include="DeviceSampleWriterTests.h" />
+    <ClCompile Include="EffectTests.cpp" />
     <ClCompile Include="SharedBufferTimelineTests.cpp" />
     <ClInclude Include="SharedBufferTimelineTests.h" />
     <ClInclude Include="MixerTestSupport.h" />
