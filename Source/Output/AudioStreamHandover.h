@@ -61,11 +61,11 @@ struct AudioStreamJoin
 //   than four of them lately (each counts for about ten seconds, made up for or not). The sound is not cut again
 //   and again; the line follows instead, or the pace brings the sound back (below).
 //
-// A device's clock is not the system's, and over a long stream they part: 4 ms in five minutes is usual. On a stream
-// that plays by such a clock (AudioOutputStream::ownClock) the line stays where it is and the timeline's pace is
-// matched instead: every block is told how many frames of the clock one of its frames is worth (AudioStreamJoin::pace,
-// within a thousandth of 1), by how far the stream is heard off the line. So the frame at clock C is heard at the
-// same moment of the system clock however long the stream plays.
+// A device's clock is not the system's, and over a long stream they part: 13 parts in a million are 4 ms in five
+// minutes. On a stream that plays by such a clock (AudioOutputStream::ownClock) the line stays where it is and the
+// timeline's pace is matched instead: every block is told how many frames of the clock one of its frames is worth
+// (AudioStreamJoin::pace, within a thousandth of 1), by how far the stream is heard off the line. So the frame at
+// clock C is heard at the same moment of the system clock however long the stream plays.
 // - While a stream is checked for a shift the pace is held at what was learned of the device's clock: a shift is
 //   made up for at once, by a cut, and not slowly.
 // - A stream that is left alone is brought back to the line by its pace, at up to a millisecond a second.
