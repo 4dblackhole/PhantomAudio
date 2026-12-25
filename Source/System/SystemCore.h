@@ -8,6 +8,7 @@
 #include "Output/AudioOutput.h"
 #include "Output/AudioStreamHandover.h"
 #include "PhantomAudio.h"
+#include "Stream/StreamedSounds.h"
 #include "Support/ComApartment.h"
 
 #include <atomic>
@@ -114,6 +115,8 @@ public:
     [[nodiscard]] const AudioMixer* Mixer() const noexcept { return mixer_.get(); }
 
     [[nodiscard]] std::variant<SoundId, std::string> CreateSound(std::shared_ptr<IMixerSource> source);
+    // `stream` passed CheckPcmStream.
+    [[nodiscard]] std::variant<SoundId, std::string> CreateStream(const PcmStream& stream);
     // Stops every voice that plays the sound.
     void StopSound(SoundId sound);
     // Stops them too, and lets go of the source once the last of them has ended.
@@ -122,6 +125,8 @@ public:
     [[nodiscard]] std::variant<VoiceId, std::string> Play(SoundId sound, MixerVoiceStart start);
     // Starts a live voice over on its own source, in place.
     [[nodiscard]] std::variant<VoiceId, std::string> Restart(VoiceId voice, MixerVoiceStart start);
+    [[nodiscard]] std::optional<std::string> SetPaused(VoiceId voice, bool paused);
+    [[nodiscard]] Readiness VoiceReadiness(VoiceId voice);
 
 private:
     // A source the program holds by id. Shared with the voices that play it: a voice can outlast the program's hold.
@@ -197,6 +202,8 @@ private:
     std::unique_ptr<AudioMixer> mixer_;
     std::vector<Sound> sounds_;
     std::vector<Playing> playing_;
+    // What fills the sounds that are streams. Their windows are in sounds_ and playing_ too.
+    StreamedSounds streams_;
     AudioStreamHandover handover_;
     // Frames the changes of stream skipped, and frames of silence they waited, until Update writes them to the
     // records; written by the output's thread.

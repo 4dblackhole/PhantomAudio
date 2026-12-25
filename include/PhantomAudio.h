@@ -151,6 +151,37 @@ struct PcmMemory
     void* owner{}; // the program's, handed to `release` untouched
 };
 
+// Whether something the program gives piece by piece can be played.
+enum class Readiness : std::uint32_t
+{
+    Waiting,
+    Ready,
+    Failed,
+};
+
+// A long sound whose samples the program gives piece by piece, from a file it decodes for one. The library keeps about
+// two seconds of it and asks for more on a thread of its own, one per stream: `prepare` and `read` are called there,
+// one at a time, and may lock or wait. The mixer never waits for them: samples that are not there in time are silence,
+// and the sound goes on in time.
+//
+// A stream has one voice: another Play ends the one before.
+struct PcmStream
+{
+    std::uint64_t frames{};
+    std::uint32_t channels{};
+    std::uint32_t sampleRate{};
+    // The sound is at `frame` now, or is to start there; called again and again, mostly with frames a little further on.
+    // Ready when enough is there for a start from it. Failed ends the stream: what plays goes on in silence.
+    Readiness (*prepare)(void* owner, std::uint64_t frame) noexcept {};
+    // Copies the samples from `frame` on that are there now, at most `frames` interleaved frames, and returns how many
+    // frames. It is asked for places ahead of prepare's and a little behind it.
+    std::uint32_t (*read)(void* owner, std::uint64_t frame, float* samples, std::uint32_t frames) noexcept {};
+    // Called once, on the thread that calls the System, when the two above will not be called any more: in
+    // ReleaseSound, or when the System shuts down. A stream that CreateStream refused stays the program's.
+    void (*release)(void* owner) noexcept {};
+    void* owner{}; // the program's, handed to the functions untouched
+};
+
 // ---- Voices --------------------------------------------------------------------------------------------------------
 
 struct VoiceStart
@@ -238,6 +269,7 @@ public:
 
     // -- Sounds
     [[nodiscard]] Made<SoundId> CreateSound(const PcmMemory& pcm);
+    [[nodiscard]] Made<SoundId> CreateStream(const PcmStream& stream);
     // Stops the sound's voices (they fade out over a few blocks) and lets go of it once they ended.
     void ReleaseSound(SoundId sound);
 
@@ -251,6 +283,10 @@ public:
     [[nodiscard]] Result SetPitch(VoiceId voice, float pitch);
     [[nodiscard]] Result SetDelay(VoiceId voice, std::uint64_t startClock, std::uint64_t endClock);
     [[nodiscard]] bool IsPlaying(VoiceId voice) const noexcept;
+    // Waiting from a Play or Restart of a stream until its samples from there are in the library, and an Update has seen
+    // it: the voice is silent till then, and what is set meanwhile holds. Failed when the stream failed. Ready for every
+    // other voice.
+    [[nodiscard]] Readiness VoiceReadiness(VoiceId voice);
     [[nodiscard]] std::uint32_t LiveVoices() const noexcept;
 
     // -- Buses

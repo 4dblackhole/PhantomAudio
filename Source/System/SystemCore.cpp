@@ -166,6 +166,10 @@ void SystemCore::Update()
 {
     if (mixer_ == nullptr)
         return;
+    streams_.Advance(*mixer_);
+    // Offline mixes in its Update, as fast as it is called.
+    if (!stream_.realTime)
+        streams_.WaitUntilAhead();
     if (output_ != nullptr)
     {
         const AudioOutputChanges changes = output_->Update();
@@ -337,6 +341,7 @@ void SystemCore::Shutdown() noexcept
     mixer_.reset();
     playing_.clear();
     sounds_.clear();
+    streams_.Clear();
     observer_ = nullptr;
     observerContext_ = nullptr;
 }
@@ -686,6 +691,13 @@ std::variant<SoundId, std::string> SystemCore::CreateSound(std::shared_ptr<IMixe
     return SoundId{static_cast<std::uint32_t>(free - sounds_.begin()), free->generation};
 }
 
+std::variant<SoundId, std::string> SystemCore::CreateStream(const PcmStream& stream)
+{
+    if (mixer_ == nullptr)
+        return std::string(SystemStoppedMessage);
+    return CreateSound(streams_.Add(stream));
+}
+
 void SystemCore::StopSound(const SoundId sound)
 {
     const Sound* const found = Find(sound);
@@ -702,8 +714,12 @@ void SystemCore::ReleaseSound(const SoundId sound)
 {
     StopSound(sound);
     // The voices that still fade out keep the source until Collect has seen them end.
-    if (Sound* const found = Find(sound))
-        found->source.reset();
+    Sound* const found = Find(sound);
+    if (found == nullptr)
+        return;
+    if (const std::size_t gaps = streams_.Release(found->source.get()); gaps != 0)
+        records_.push_back("audio: a stream ran out of samples " + std::to_string(gaps) + " times");
+    found->source.reset();
 }
 
 std::variant<VoiceId, std::string> SystemCore::Play(const SoundId sound, MixerVoiceStart start)
@@ -714,11 +730,16 @@ std::variant<VoiceId, std::string> SystemCore::Play(const SoundId sound, MixerVo
     if (found == nullptr)
         return "The sound was released.";
     start.source = found->source.get();
+    if (streams_.Holds(start.source))
+        StopSound(sound);
+    streams_.Prepare(start.source, start);
     std::variant<VoiceId, std::string> started = mixer_->StartVoice(start);
     const VoiceId* const voice = std::get_if<VoiceId>(&started);
     // The slot's earlier voice has ended and was collected, or the mixer would not have given the slot out.
     if (voice != nullptr && voice->slot < playing_.size())
         playing_[voice->slot] = Playing{*voice, found->source};
+    if (voice != nullptr)
+        streams_.Started(start.source, *voice);
     return started;
 }
 
@@ -729,12 +750,30 @@ std::variant<VoiceId, std::string> SystemCore::Restart(const VoiceId voice, Mixe
     // A voice this core did not start is not live, and the mixer refuses it whatever source the start names.
     const bool known = voice.slot < playing_.size() && playing_[voice.slot].voice == voice;
     if (known)
+    {
         start.source = playing_[voice.slot].source.get();
+        streams_.Prepare(start.source, start);
+    }
     std::variant<VoiceId, std::string> restarted = mixer_->RestartVoice(voice, start);
     const VoiceId* const next = std::get_if<VoiceId>(&restarted);
     if (known && next != nullptr)
+    {
         playing_[voice.slot].voice = *next;
+        streams_.Started(start.source, *next);
+    }
     return restarted;
+}
+
+std::optional<std::string> SystemCore::SetPaused(const VoiceId voice, const bool paused)
+{
+    if (mixer_ == nullptr)
+        return std::string(SystemStoppedMessage);
+    return streams_.KeepPaused(voice, paused) ? std::nullopt : mixer_->SetVoicePaused(voice, paused);
+}
+
+Readiness SystemCore::VoiceReadiness(const VoiceId voice)
+{
+    return streams_.ReadinessOf(voice);
 }
 
 void SystemCore::Collect()
