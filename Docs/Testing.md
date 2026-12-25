@@ -14,11 +14,15 @@
 | 시험 | 보는 것 |
 | --- | --- |
 | Cpu `contract-failure` | 자식 프로세스가 전제를 어기면 무엇·어디·함수가 담긴 보고 뒤에 종료 코드 3, 정한 함수가 보고를 받음, 긴 보고는 잘림 |
+| Cpu `device-sample-writer` | WASAPI 출력의 장치 소리 형식: 1·2·4·6채널, float·16·24·32비트, 반올림·넘침·NaN |
 | Cpu `mixer` | 믹서가 섞는 것을 샘플 단위로: clock으로 시작·끝, ramp, 일시정지, bus, fade point, pitch와 리샘플, 건너뛴 장치 시간. 한도(voice·bus·명령·fade point)를 넘으면 거절. 렌더링이 heap을 쓰지 않고, Client 스레드가 어디서 멈춰 있어도 기다리지 않음 |
 | Cpu `mixer-stress` | voice를 모두 쓰고, 명령 큐를 채우고, 한 소리를 되도록 빨리 다시 시작. 블록 하나에 걸린 시간을 출력 |
+| Cpu `outputs` | 장치 없는 출력: `AudioOutputPacer`, stream이 바뀌어도 같은 들리는 시각(`AudioStreamHandover`: 늦으면 건너뜀, 이르면 기다림, 첫 블록의 건너뜀과 상쇄, 어림한 지연을 0.25초 뒤 다시 맞춤, 작은 어긋남이 쌓이지 않음. 재생 중 옮겨 감: 이르게·늦게, 측정된 모양으로 12번 되풀이해도 제자리, 한 블록만 튄 것은 무시, 느린 어긋남(13·500 ppm)은 따라가고 맞추지 않음, 고르지 않은 장치는 그대로 두되 실제로 옮겨 가면 맞춤, 1초에 두 번 오가는 장치는 4번 뒤 그대로 둠), Offline, NoSound, 출력 스레드가 믹서를 부름 |
 | Cpu `public-header` | 공개 헤더가 혼자 컴파일되고 `Windows.h`를 끌어오지 않음, lib와 링크됨 |
+| Cpu `shared-buffer-timeline` | WASAPI 공유 버퍼의 빈 길이와 지연: 가짜 오디오 엔진 6가지에서 멈춤 2,000번씩(대기·`Render`·쓰기 직전)이 실제 무음과 같음, 재생 중 주기 바뀜 |
 | Cpu `support` | 핸들의 이동과 닫힘, 2만 번 뒤 남은 핸들 없음, COM apartment의 짝 |
 | Device `default-device` | COM과 기본 재생 장치가 있음. 소리는 나지 않음 |
+| Device `wasapi-output` | `WasapiSharedOutput`을 기본 장치에서(작은 사인파 소리가 남): 장치 목록, 버퍼 둘과 44.1 kHz 변환마다 스레드를 170 ms씩 8번 멈춰(스레드 정지·`Render` 안) `skippedFrames`가 멈춘 길이에서 버퍼를 뺀 값, 멈춘 뒤 소리가 나는 시각이 source의 clock과 1.5 ms 안(재는 동안 다른 프로그램이 Windows의 오디오 주기를 바꾸면 처음부터 다시 잼, 5번까지), 지연, 스레드의 MMCSS 등록, `Render` 길의 할당 0(Debug), `Stop` 뒤 `Render` 없음, 없는 장치의 이유, 다시 시작 20번, 열고 닫기 100번에 핸들 수 |
 
 ## 병합 전 검증
 
