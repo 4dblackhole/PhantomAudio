@@ -418,7 +418,7 @@ namespace
     {
         const std::unique_ptr<IAudioOutput> output = CreateOfflineAudioOutput();
         ProbeSource probe;
-        Check(output->Kind() == AudioOutputBackend::Offline, "the offline output says what it is");
+        Check(output->Kind() == OutputKind::Offline, "the offline output says what it is");
         Check(output->Start(probe).has_value(), "an output that is not open does not start");
         const auto devices = output->Devices();
         Check(std::holds_alternative<std::vector<AudioDeviceInfo>>(devices) && std::get<std::vector<AudioDeviceInfo>>(devices).empty(),
@@ -455,7 +455,7 @@ namespace
         ProbeSource probe;
         const auto opened = output->Open(AudioOutputRequest{});
         const AudioOutputStream* const stream = std::get_if<AudioOutputStream>(&opened);
-        Check(stream != nullptr && output->Kind() == AudioOutputBackend::NoSound, "the silent output opens");
+        Check(stream != nullptr && output->Kind() == OutputKind::NoSound, "the silent output opens");
         if (stream == nullptr)
             return;
         Check(stream->sampleRate == 48000 && stream->blockFrames == 480 && stream->bufferFrames == 4800, "the silent output defaults to 48000 Hz, 10 ms blocks and a 100 ms buffer");
@@ -484,7 +484,7 @@ namespace
     // The mixer behind an output: what the Client starts is rendered by the output's thread.
     void TestMixerBehindOutput()
     {
-        AudioMixer mixer{AudioMixerLimits{}};
+        AudioMixer mixer{Limits{}};
         const std::unique_ptr<IAudioOutput> output = CreateNoSoundAudioOutput();
         const auto opened = output->Open(AudioOutputRequest{});
         const AudioOutputStream* const stream = std::get_if<AudioOutputStream>(&opened);
@@ -496,13 +496,13 @@ namespace
         MixerVoiceStart start;
         start.source = &source;
         const auto voice = mixer.StartVoice(start);
-        Check(std::holds_alternative<MixerVoiceId>(voice), "a voice starts while the output runs");
+        Check(std::holds_alternative<VoiceId>(voice), "a voice starts while the output runs");
         bool ended = false;
         for (int wait = 0; wait < 200 && !ended; ++wait)
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             mixer.Collect();
-            ended = std::holds_alternative<MixerVoiceId>(voice) && !mixer.IsVoiceLive(std::get<MixerVoiceId>(voice));
+            ended = std::holds_alternative<VoiceId>(voice) && !mixer.IsVoiceLive(std::get<VoiceId>(voice));
         }
         Check(ended, "the output's thread plays a voice to its end");
         // The voice is 4800 frames long, and the output's first wake may have mixed exactly that much.
