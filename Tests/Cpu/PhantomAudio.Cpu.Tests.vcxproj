@@ -46,6 +46,12 @@
     <ClCompile Include="CpuTestsMain.cpp" />
     <ClCompile Include="AudioMixerTests.cpp" />
     <ClInclude Include="AudioMixerTests.h" />
+    <ClCompile Include="AudioOutputTests.cpp" />
+    <ClInclude Include="AudioOutputTests.h" />
+    <ClCompile Include="DeviceSampleWriterTests.cpp" />
+    <ClInclude Include="DeviceSampleWriterTests.h" />
+    <ClCompile Include="SharedBufferTimelineTests.cpp" />
+    <ClInclude Include="SharedBufferTimelineTests.h" />
     <ClInclude Include="MixerTestSupport.h" />
     <ClCompile Include="TestAllocations.cpp" />
     <ClInclude Include="TestAllocations.h" />

@@ -2,7 +2,7 @@
 
 Windows용 C++20 오디오 엔진. 정적 라이브러리로 빌드하고 [PhantomCore](https://github.com/4dblackhole/PhantomCore)가 가져다 쓴다.
 
-지금은 믹서까지 있다. 장치로 소리를 내는 출력과 공개 API는 아직 없다. PhantomCore의 `Engine/Audio`에 있는 자체 믹서와 출력을 이 저장소로 옮기는 중이다.
+지금은 믹서와 출력까지 있다. 공개 API는 아직 없다. PhantomCore의 `Engine/Audio`에 있는 자체 믹서와 출력을 이 저장소로 옮기는 중이다.
 
 ## 빌드
 
@@ -33,8 +33,8 @@ package/
 | 폴더 | 내용 |
 | --- | --- |
 | `include` | 공개 헤더 `PhantomAudio.h` 하나 |
-| `Source` | 라이브러리. `Mixer`는 섞기, `Output`은 섞는 쪽과 소리를 내는 쪽의 경계, `Support`는 실패 보고와 핸들·COM RAII |
+| `Source` | 라이브러리. `Mixer`는 섞기, `Output`은 소리를 내는 쪽(WASAPI 공유, 장치 없는 출력, stream 잇기), `Support`는 실패 보고와 핸들·COM RAII |
 | `Tests/Cpu`, `Tests/Device` | 장치 없이 도는 시험, 소리 장치가 필요한 시험 |
 | `Props` | 프로젝트가 함께 쓰는 빌드 설정 |
 | `Scripts/Verify` | 검증 스크립트([Testing](Docs/Testing.md)) |
-| `Docs` | [결정](Docs/Decisions.md), [검증](Docs/Testing.md), [믹서](Docs/Mixer.md) |
+| `Docs` | [결정](Docs/Decisions.md), [검증](Docs/Testing.md), [믹서](Docs/Mixer.md), [출력](Docs/Output.md) |
