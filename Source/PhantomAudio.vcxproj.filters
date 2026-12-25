@@ -1,8 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="Mixer" />
+    <Filter Include="Output" />
     <Filter Include="Support" />
     <ClInclude Include="..\include\PhantomAudio.h" />
+    <ClInclude Include="Mixer\AudioMixer.h"><Filter>Mixer</Filter></ClInclude>
+    <ClCompile Include="Mixer\AudioMixer.cpp"><Filter>Mixer</Filter></ClCompile>
+    <ClInclude Include="Mixer\FixedStorage.h"><Filter>Mixer</Filter></ClInclude>
+    <ClInclude Include="Mixer\MixerResampler.h"><Filter>Mixer</Filter></ClInclude>
+    <ClCompile Include="Mixer\MixerResampler.cpp"><Filter>Mixer</Filter></ClCompile>
+    <ClInclude Include="Mixer\SpscQueue.h"><Filter>Mixer</Filter></ClInclude>
+    <ClInclude Include="Output\AudioOutput.h"><Filter>Output</Filter></ClInclude>
     <ClInclude Include="Support\ComApartment.h"><Filter>Support</Filter></ClInclude>
     <ClCompile Include="Support\ComApartment.cpp"><Filter>Support</Filter></ClCompile>
     <ClInclude Include="Support\ContractFailure.h"><Filter>Support</Filter></ClInclude>
