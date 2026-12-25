@@ -164,7 +164,8 @@ enum class Readiness : std::uint32_t
 // one at a time, and may lock or wait. The mixer never waits for them: samples that are not there in time are silence,
 // and the sound goes on in time.
 //
-// A stream has one voice: another Play ends the one before.
+// A stream has one voice: another Play ends the one before. The program is asked for frames of the stream only, never
+// past its end.
 struct PcmStream
 {
     std::uint64_t frames{};
@@ -274,6 +275,7 @@ public:
     void ReleaseSound(SoundId sound);
 
     // -- Voices
+    // A refused Play or Restart changes nothing: what plays, or waits for its place in a stream, goes on.
     [[nodiscard]] Made<VoiceId> Play(SoundId sound, const VoiceStart& start);
     // Starts a live voice over, in place, on the same sound: the key changes. Refused for a voice that ended.
     [[nodiscard]] Made<VoiceId> Restart(VoiceId voice, const VoiceStart& start);
@@ -284,8 +286,8 @@ public:
     [[nodiscard]] Result SetDelay(VoiceId voice, std::uint64_t startClock, std::uint64_t endClock);
     [[nodiscard]] bool IsPlaying(VoiceId voice) const noexcept;
     // Waiting from a Play or Restart of a stream until its samples from there are in the library, and an Update has seen
-    // it: the voice is silent till then, and what is set meanwhile holds. Failed when the stream failed. Ready for every
-    // other voice.
+    // it: the voice is silent till then, and what is set meanwhile holds. Failed when the stream failed: the voice goes on
+    // in silence, from its start too when that still waited, and ends where the stream does. Ready for every other voice.
     [[nodiscard]] Readiness VoiceReadiness(VoiceId voice);
     [[nodiscard]] std::uint32_t LiveVoices() const noexcept;
 
