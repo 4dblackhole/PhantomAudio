@@ -58,6 +58,9 @@
     <ClCompile Include="ContractFailureTests.cpp" />
     <ClCompile Include="PublicHeaderTests.cpp" />
     <ClCompile Include="SupportTests.cpp" />
+    <ClCompile Include="PcmWindowTests.cpp" />
+    <ClInclude Include="PcmWindowTests.h" />
+    <ClCompile Include="StreamTests.cpp" />
     <ClCompile Include="SystemTests.cpp" />
     <ClInclude Include="..\TestTable.h" />
   </ItemGroup>
