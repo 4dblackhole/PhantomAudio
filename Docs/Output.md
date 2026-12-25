@@ -55,7 +55,7 @@ NoSound는 버퍼를 가진 장치처럼 군다(`AudioOutputPacer`). 깰 때마�
 | 속도를 정하는 고리 | `ClockPaceLoop`(`Source/Output/ClockPaceLoop.h`): 블록이 말하는 자리가 line에서 벗어난 만큼(약 1초 평균)에 비례하는 항과, 그것을 쌓아 장치 시계의 차이를 기억하는 항. 일정한 차이는 오차를 남기지 않는다 |
 | 읽는 곳 | 믹서는 clock의 frame을 그대로 섞는다. 섞인 stereo를 `PacedSource`(`Source/System/PacedSource.h`)가 pace대로 읽어 stream에 준다(믹서의 보간 `MixerResampleKernel`) |
 | 확인하는 동안 | 속도는 배운 값에 머문다. 옮겨 간 것은 건너뛰거나 기다려 한 번에 맞춘다(속도로 천천히 맞추지 않는다) |
-| 한도를 넘는 시계 | 속도는 한도에 머물고, 남는 차이는 자리가 따라간다(맞추지 않는 stream과 같은 규칙: 그 장치에서는 소리가 남는 차이만큼 시스템 시각에서 멀어진다). 고리가 그것을 알기까지 stream의 처음 몇 초에 몇 번 끊어 맞춘다 |
+| 한도를 넘는 시계 | 속도는 한도에 머물고, 자리에서 0.25 ms 벗어난 뒤부터 남는 차이는 자리가 따라간다(맞추지 않는 stream과 같은 규칙: 그 장치에서는 소리가 남는 차이만큼 시스템 시각에서 멀어진다). 고리가 그것을 알기까지 stream의 처음 몇 초에 몇 번 끊어 맞춘다 |
 | 맞추지 않는 stream | `ownClock`이 false인 stream(NoSound, Offline): pace는 1이고 블록은 믹서가 섞은 그대로다(sample이 같다) |
 | 미리 읽은 길이 | 보간이 앞뒤 frame을 쓰므로 clock이 stream보다 12~13 frame(0.27 ms) 앞선다. `SystemCore`가 블록의 지연에 더해 알린다 |
 | 새 stream | 배운 값 없이 시작한다. 읽어 둔 frame은 버려진다(닫힌 stream의 버퍼와 같다) |

@@ -54,12 +54,17 @@ namespace
         noted.count.store(count + 1, std::memory_order_release);
     }
 
-    // The middle one of the values from `from` up to `to`.
+    // The mean of the middle half of the values from `from` up to `to`: a block that was asked for late says
+    // nothing of the clocks, and a mean tells less than a frame.
     [[nodiscard]] double Middle(const std::vector<double>& values, const std::size_t from, const std::size_t to)
     {
         std::vector<double> part(values.begin() + static_cast<std::ptrdiff_t>(from), values.begin() + static_cast<std::ptrdiff_t>(to));
-        std::ranges::nth_element(part, part.begin() + static_cast<std::ptrdiff_t>(part.size() / 2));
-        return part[part.size() / 2];
+        std::ranges::sort(part);
+        const std::size_t quarter = part.size() / 4;
+        double sum = 0.0;
+        for (std::size_t index = quarter; index < part.size() - quarter; ++index)
+            sum += part[index];
+        return sum / static_cast<double>(part.size() - 2 * quarter);
     }
 
     [[nodiscard]] int Run(const int seconds)
@@ -118,6 +123,13 @@ namespace
         double furthest = 0.0;
         for (std::size_t from = perSecond; from + perSecond <= count; from += perSecond)
             furthest = std::max(furthest, std::abs(Middle(noted.lines, from, from + perSecond) - reference));
+        // A longer run tells how the pace was found, minute by minute.
+        for (std::size_t minute = 1; minute * 60 * perSecond <= count; ++minute)
+        {
+            const std::size_t to = minute * 60 * perSecond;
+            std::cout << "    after " << minute << " min: pace " << (Middle(noted.paces, to - perSecond, to) - 1.0) * 1e6 << " ppm, the timeline "
+                      << (Middle(noted.lines, to - perSecond, to) - reference) / framesPerMillisecond << " ms from where it began\n";
+        }
         const double atTheEnd = Middle(noted.lines, count - perSecond, count) - reference;
         const double learned = (Middle(noted.paces, count - perSecond, count) - 1.0) * 1e6;
         std::cout << "  " << played << " s on the default device (blocks of " << stream.blockFrames << " at " << stream.sampleRate << " Hz):\n"
