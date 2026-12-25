@@ -9,6 +9,7 @@
 int TestContractFailure();
 int TestPublicHeader();
 int TestSupport();
+int TestSystem();
 // The child process of TestContractFailure: breaks a contract and does not return, or returns without having broken one.
 int RunContractChild(std::string_view kind);
 
@@ -26,6 +27,7 @@ int main(const int argc, const char* const* const argv)
         NamedTest{"public-header", &TestPublicHeader},
         NamedTest{"shared-buffer-timeline", &TestSharedBufferTimeline},
         NamedTest{"support", &TestSupport},
+        NamedTest{"system", &TestSystem},
     };
     return RunTests(Tests, argc, argv);
 }

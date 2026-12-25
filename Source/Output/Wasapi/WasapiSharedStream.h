@@ -92,7 +92,7 @@ private:
     SharedBufferTimeline timeline_;
     // One block as the source mixes it.
     std::vector<float> mix_;
-    // The call that ended the stream; S_OK while it runs. Set by the thread, taken by the Client thread.
+    // The call that ended the stream; S_OK while it runs. Set by the thread, taken by the program's thread.
     std::atomic<HRESULT> lost_{S_OK};
     // Declared last: it uses everything above.
     std::jthread thread_;
