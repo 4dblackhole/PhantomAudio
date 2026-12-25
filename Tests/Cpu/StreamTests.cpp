@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -66,6 +67,8 @@ namespace
         std::atomic<int> jumps{};
         std::atomic<int> releases{};
         std::atomic<bool> calledAfterRelease{};
+        // Asked for a frame the stream does not have: a decoder that copies from an array would read past its end.
+        std::atomic<bool> askedOutside{};
         std::thread::id releasedOn{};
 
     private:
@@ -75,6 +78,7 @@ namespace
         Readiness Prepare(const std::uint64_t frame) noexcept
         {
             calledAfterRelease = calledAfterRelease || releases != 0;
+            askedOutside = askedOutside || frame >= frames_;
             if (broken)
                 return Readiness::Failed;
             if (stalled)
@@ -93,6 +97,7 @@ namespace
         std::uint32_t Read(const std::uint64_t frame, float* const samples, const std::uint32_t count) noexcept
         {
             calledAfterRelease = calledAfterRelease || releases != 0;
+            askedOutside = askedOutside || frame >= frames_ || count > frames_ - frame;
             const std::scoped_lock lock(mutex_);
             if (stalled || frame < first_)
                 return 0;
@@ -127,17 +132,20 @@ namespace
     // The System is declared after what its functions point at, so it ends first.
     struct Rig
     {
+        Checks& checks;
         Mixed mixed;
         std::unique_ptr<Decoder> decoder;
         System system;
         SoundId sound;
 
-        Rig(Checks& check, const OutputKind output, const std::uint64_t frames) : decoder(std::make_unique<Decoder>(frames))
+        Rig(Checks& check, const OutputKind output, const std::uint64_t frames, const Limits& limits = {})
+            : checks(check), decoder(std::make_unique<Decoder>(frames))
         {
             Config config;
             config.output = output;
             config.sampleRate = static_cast<int>(Rate);
             config.blockFrames = Block;
+            config.limits = limits;
             if (output == OutputKind::Offline)
             {
                 config.observer = &Record;
@@ -148,6 +156,13 @@ namespace
             check(made.failure == nullptr, "the stream is made");
             sound = made.id;
         }
+        ~Rig()
+        {
+            system.Shutdown();
+            checks(!decoder->askedOutside, "the program is asked for no frame its stream does not have");
+        }
+        Rig(const Rig&) = delete;
+        Rig& operator=(const Rig&) = delete;
 
         // Updates until the voice's place is there.
         bool WaitFor(const VoiceId voice)
@@ -272,6 +287,18 @@ namespace
         rig.system.Update();
         rig.system.Update();
         check(!rig.system.IsPlaying(voice) && rig.system.IsPlaying(second), "it ends the one before");
+
+        const VoiceId third = rig.system.Play(rig.sound, VoiceStart{}).id;
+        const Made<VoiceId> back = rig.system.Restart(second, VoiceStart{.startFrame = Rate});
+        check(back.failure == nullptr && rig.WaitFor(back.id), "the one before starts over while it fades out");
+        rig.system.Update();
+        rig.system.Update();
+        check(!rig.system.IsPlaying(third) && rig.system.IsPlaying(back.id), "then the other one ends: a stream has one voice");
+        rig.mixed.samples.clear();
+        for (int block = 0; block < 1000; ++block)
+            rig.system.Update();
+        const auto from = static_cast<std::uint64_t>(std::max(rig.mixed.samples.front(), 1.0F) - 1.0F) / Channels;
+        check(from > Rate && IsSound(rig.mixed.samples, 0, from, Block * std::size_t{1000}), "and this one is whole");
     }
 
     void Fails(Checks& check)
@@ -289,6 +316,117 @@ namespace
         check(rig.system.IsPlaying(voice), "its voice goes on in silence, and Offline does not wait for it");
         const Made<SoundId> refused = rig.system.CreateStream(PcmStream{.frames = 1, .channels = 1, .sampleRate = Rate});
         check(refused.failure != nullptr, "a stream without its functions is refused");
+    }
+
+    void FailsWhileItWaits(Checks& check)
+    {
+        constexpr std::uint64_t Frames = Rate * std::uint64_t{600};
+        Rig rig(check, OutputKind::Offline, Frames);
+        const VoiceId voice = rig.system.Play(rig.sound, VoiceStart{.startFrame = Frames - Rate}).id;
+        check(rig.system.VoiceReadiness(voice) == Readiness::Waiting, "the start waits");
+        rig.decoder->broken = true;
+        check(!rig.WaitFor(voice) && rig.system.VoiceReadiness(voice) == Readiness::Failed, "the stream fails meanwhile");
+        // A second of the stream was left, and a little for the start to be let go.
+        for (std::uint32_t frame = 0; frame < Rate + Block * 4; frame += Block)
+            rig.system.Update();
+        check(!rig.system.IsPlaying(voice), "its voice goes on in silence and ends where the stream does");
+        const VoiceId next = rig.system.Play(rig.sound, VoiceStart{.startFrame = Frames - Rate}).id;
+        check(rig.system.VoiceReadiness(next) == Readiness::Failed, "another start on it has failed from the first");
+        for (std::uint32_t frame = 0; frame < Rate + Block * 4; frame += Block)
+            rig.system.Update();
+        check(!rig.system.IsPlaying(next), "and is over in time too");
+    }
+
+    // The ways a start is refused, each done to the voice of a stream.
+    struct Refusal
+    {
+        std::string_view name;
+        VoiceStart start;
+        bool fillQueue{};
+    };
+    std::vector<Refusal> Refusals(const std::uint64_t frames)
+    {
+        constexpr float NoNumber = std::numeric_limits<float>::quiet_NaN();
+        return {{"at the end", VoiceStart{.startFrame = frames}},
+                {"just past the end", VoiceStart{.startFrame = frames + 4096}},
+                {"far past the end", VoiceStart{.startFrame = frames * 5}},
+                {"at no frame at all", VoiceStart{.startFrame = ~std::uint64_t{0}}},
+                {"with a volume that is no number", VoiceStart{.volume = NoNumber, .startFrame = Rate}},
+                {"with a pitch of 0", VoiceStart{.pitch = 0.0F, .startFrame = Rate}},
+                {"on a bus that is gone", VoiceStart{.bus = BusId{5, 5}, .startFrame = Rate}},
+                {"with the command queue full", VoiceStart{.startFrame = Rate}, true}};
+    }
+    // Asks for the refused start, through Play or Restart.
+    bool IsRefused(Rig& rig, const VoiceId voice, const Refusal& refusal, const bool restart)
+    {
+        if (refusal.fillQueue)
+        {
+            while (rig.system.SetVolume(voice, 1.0F).failure == nullptr)
+            {
+            }
+        }
+        const Made<VoiceId> made = restart ? rig.system.Restart(voice, refusal.start) : rig.system.Play(rig.sound, refusal.start);
+        // Time for the supply to do what it should not have been told to.
+        std::this_thread::sleep_for(std::chrono::milliseconds{30});
+        return made.failure != nullptr;
+    }
+
+    void ARefusalChangesNothing(Checks& check)
+    {
+        constexpr std::uint64_t Frames = Rate * std::uint64_t{80} + 1234;
+        // Decoded only after a wait, and small enough that a sample says its frame.
+        constexpr std::uint64_t Place = Rate * std::uint64_t{60};
+        // Longer than the library's two seconds.
+        constexpr std::size_t After = Rate * std::size_t{5};
+        for (const bool restart : {true, false})
+        {
+            for (const Refusal& refusal : Refusals(Frames))
+            {
+                const std::string name = std::string(restart ? " (a restart " : " (a play ") + std::string(refusal.name) + ")";
+                {
+                    Rig rig(check, OutputKind::Offline, Frames);
+                    const VoiceId voice = rig.system.Play(rig.sound, VoiceStart{.startFrame = Place}).id;
+                    check(rig.WaitFor(voice), "the stream plays");
+                    for (int block = 0; block < 100; ++block)
+                        rig.system.Update();
+                    rig.mixed.samples.clear();
+                    check(IsRefused(rig, voice, refusal, restart), "the start is refused" + name);
+                    while (rig.mixed.samples.size() < After * Channels)
+                        rig.system.Update();
+                    const auto from = static_cast<std::uint64_t>(std::max(rig.mixed.samples.front(), 1.0F) - 1.0F) / Channels;
+                    check(from > Place && IsSound(rig.mixed.samples, 0, from, After), "what plays goes on, sample by sample" + name);
+                    check(rig.system.IsPlaying(voice) && rig.system.VoiceReadiness(voice) == Readiness::Ready, "under its id" + name);
+                    rig.system.ReleaseSound(rig.sound);
+                    check(!rig.RanOut(), "and runs out of nothing" + name);
+                }
+                {
+                    Rig rig(check, OutputKind::Offline, Frames);
+                    rig.decoder->stalled = true;
+                    const VoiceId voice = rig.system.Play(rig.sound, VoiceStart{.volume = 1.0F, .startFrame = Place}).id;
+                    check(rig.system.VoiceReadiness(voice) == Readiness::Waiting, "a start waits");
+                    check(IsRefused(rig, voice, refusal, restart), "another is refused meanwhile" + name);
+                    check(rig.system.VoiceReadiness(voice) == Readiness::Waiting, "the first one still waits" + name);
+                    rig.decoder->stalled = false;
+                    check(rig.WaitFor(voice), "and its place comes" + name);
+                    rig.mixed.samples.clear();
+                    while (rig.mixed.samples.size() < After * Channels)
+                        rig.system.Update();
+                    const auto from = static_cast<std::uint64_t>(std::max(rig.mixed.samples.front(), 1.0F) - 1.0F) / Channels;
+                    check(from >= Place && from <= Place + Block * 2 && IsSound(rig.mixed.samples, 0, from, After),
+                          "it starts from its own place" + name);
+                }
+            }
+        }
+
+        Limits one;
+        one.voices = 1;
+        Rig rig(check, OutputKind::Offline, Frames, one);
+        const VoiceId voice = rig.system.Play(rig.sound, VoiceStart{}).id;
+        check(rig.WaitFor(voice), "the only voice there is plays");
+        check(rig.system.Play(rig.sound, VoiceStart{}).failure != nullptr, "a play without a free voice is refused");
+        for (int block = 0; block < 8; ++block)
+            rig.system.Update();
+        check(rig.system.IsPlaying(voice), "and leaves the one that plays");
     }
 
     void Releases(Checks& check)
@@ -368,6 +506,8 @@ int TestStreams()
     StartsAnywhere(check);
     WaitsAndGivesWay(check);
     Fails(check);
+    FailsWhileItWaits(check);
+    ARefusalChangesNothing(check);
     Releases(check);
     KeepsUpInRealTime(check);
     return check.Failures();

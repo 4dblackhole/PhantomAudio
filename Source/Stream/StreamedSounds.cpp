@@ -61,39 +61,24 @@ std::size_t StreamedSounds::Release(const IMixerSource* const source)
     return gaps;
 }
 
-void StreamedSounds::Prepare(const IMixerSource* const source, MixerVoiceStart& start)
-{
-    Sound* const sound = Find(source);
-    if (sound == nullptr)
-        return;
-    sound->waiting.reset();
-    sound->window->Aim(start.startFrame);
-    if (sound->window->IsAimThere())
-        return;
-    sound->waiting = Waiting{.paused = start.paused};
-    start.paused = true;
-}
-
-void StreamedSounds::Started(const IMixerSource* const source, const VoiceId voice)
+void StreamedSounds::Started(AudioMixer& mixer, const IMixerSource* const source, const VoiceId voice,
+                             const std::uint64_t frame, const bool paused)
 {
     Sound* const sound = Find(source);
     if (sound == nullptr)
         return;
     sound->voice = voice;
-    if (sound->waiting)
-        sound->waiting->voice = voice;
-    else
-        sound->window->Started();
+    sound->waiting = paused;
+    sound->window->Aim(frame);
+    LetGo(*sound, mixer);
 }
 
 bool StreamedSounds::KeepPaused(const VoiceId voice, const bool paused) noexcept
 {
-    const auto waits = std::ranges::find_if(sounds_, [voice](const Sound& sound) {
-        return sound.waiting && sound.waiting->voice == voice;
-    });
+    const auto waits = std::ranges::find_if(sounds_, [voice](const Sound& sound) { return sound.waiting && sound.voice == voice; });
     if (waits == sounds_.end())
         return false;
-    waits->waiting->paused = paused;
+    waits->waiting = paused;
     return true;
 }
 
@@ -101,22 +86,23 @@ void StreamedSounds::Advance(AudioMixer& mixer)
 {
     for (Sound& sound : sounds_)
     {
-        if (!sound.waiting || !sound.waiting->voice)
-            continue;
-        const VoiceId voice = *sound.waiting->voice;
-        if (!mixer.IsVoiceLive(voice))
-        {
+        if (sound.waiting && !mixer.IsVoiceLive(sound.voice))
             sound.waiting.reset();
-            continue;
-        }
-        if (!sound.window->IsAimThere())
-            continue;
-        // A refused command (the queue is full) is sent again the next time.
-        if (!sound.waiting->paused && mixer.SetVoicePaused(voice, false))
-            continue;
-        sound.window->Started();
-        sound.waiting.reset();
+        if (sound.waiting)
+            LetGo(sound, mixer);
     }
+}
+
+void StreamedSounds::LetGo(Sound& sound, AudioMixer& mixer)
+{
+    // The place of a stream that failed never comes: the voice goes on in silence.
+    if (!sound.window->IsAimThere() && !sound.window->WhyClosed())
+        return;
+    // A refused command (the queue is full) is sent again by the next Advance.
+    if (!*sound.waiting && mixer.SetVoicePaused(sound.voice, false))
+        return;
+    sound.window->Started();
+    sound.waiting.reset();
 }
 
 Readiness StreamedSounds::ReadinessOf(const VoiceId voice)

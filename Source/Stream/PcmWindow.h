@@ -45,7 +45,7 @@ public:
 
     // ---- The program's thread ----
 
-    // The next start reads from `frame` on.
+    // The next start reads from `frame` on, which is inside the source.
     void Aim(std::uint64_t frame);
     // Whether the first pages from the aimed frame on are in the window, and stay there until the start reads them.
     [[nodiscard]] bool IsAimThere();
