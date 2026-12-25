@@ -1,5 +1,7 @@
 #include "Stream/PcmWindow.h"
 
+#include "Support/ContractFailure.h"
+
 #include <chrono>
 #include <cmath>
 #include <thread>
@@ -54,6 +56,8 @@ bool PcmWindow::Holds(const std::uint64_t firstPage, const std::uint64_t endPage
 
 void PcmWindow::Aim(const std::uint64_t frame)
 {
+    if (frame >= format_.frames)
+        FailContract("a stream's window is aimed inside the stream");
     {
         const std::lock_guard lock(mutex_);
         const bool awaited = starts_.load(std::memory_order_relaxed) % 2 != 0;

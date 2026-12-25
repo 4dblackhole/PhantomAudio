@@ -701,11 +701,15 @@ std::variant<SoundId, std::string> SystemCore::CreateStream(const PcmStream& str
 void SystemCore::StopSound(const SoundId sound)
 {
     const Sound* const found = Find(sound);
-    if (found == nullptr || mixer_ == nullptr)
-        return;
+    if (found != nullptr && mixer_ != nullptr)
+        StopVoicesOf(found->source.get());
+}
+
+void SystemCore::StopVoicesOf(const IMixerSource* const source)
+{
     for (const Playing& playing : playing_)
     {
-        if (playing.source == found->source)
+        if (playing.source.get() == source)
             mixer_->StopVoice(playing.voice);
     }
 }
@@ -730,16 +734,21 @@ std::variant<VoiceId, std::string> SystemCore::Play(const SoundId sound, MixerVo
     if (found == nullptr)
         return "The sound was released.";
     start.source = found->source.get();
-    if (streams_.Holds(start.source))
-        StopSound(sound);
-    streams_.Prepare(start.source, start);
+    const bool streamed = streams_.Holds(start.source);
+    const bool paused = start.paused;
+    start.paused = paused || streamed;
     std::variant<VoiceId, std::string> started = mixer_->StartVoice(start);
     const VoiceId* const voice = std::get_if<VoiceId>(&started);
+    if (voice == nullptr)
+        return started;
+    // A stream has one voice. The one before ends only now: a refused start leaves it alone.
+    if (streamed)
+        StopVoicesOf(start.source);
     // The slot's earlier voice has ended and was collected, or the mixer would not have given the slot out.
-    if (voice != nullptr && voice->slot < playing_.size())
+    if (voice->slot < playing_.size())
         playing_[voice->slot] = Playing{*voice, found->source};
-    if (voice != nullptr)
-        streams_.Started(start.source, *voice);
+    if (streamed)
+        streams_.Started(*mixer_, start.source, *voice, start.startFrame, paused);
     return started;
 }
 
@@ -750,17 +759,20 @@ std::variant<VoiceId, std::string> SystemCore::Restart(const VoiceId voice, Mixe
     // A voice this core did not start is not live, and the mixer refuses it whatever source the start names.
     const bool known = voice.slot < playing_.size() && playing_[voice.slot].voice == voice;
     if (known)
-    {
         start.source = playing_[voice.slot].source.get();
-        streams_.Prepare(start.source, start);
-    }
+    const bool streamed = known && streams_.Holds(start.source);
+    const bool paused = start.paused;
+    start.paused = paused || streamed;
     std::variant<VoiceId, std::string> restarted = mixer_->RestartVoice(voice, start);
     const VoiceId* const next = std::get_if<VoiceId>(&restarted);
-    if (known && next != nullptr)
-    {
-        playing_[voice.slot].voice = *next;
-        streams_.Started(start.source, *next);
-    }
+    if (!known || next == nullptr)
+        return restarted;
+    // Another voice of the stream plays when this one was fading out for it. The id held for this one is stale by now.
+    if (streamed)
+        StopVoicesOf(start.source);
+    playing_[voice.slot].voice = *next;
+    if (streamed)
+        streams_.Started(*mixer_, start.source, *next, start.startFrame, paused);
     return restarted;
 }
 

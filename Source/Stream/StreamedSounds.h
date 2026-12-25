@@ -1,7 +1,7 @@
 #pragma once
 
 // The sounds whose samples the program gives piece by piece (PcmStream), beside the ones in memory. A SystemCore owns
-// one and asks it before and after it starts a voice; the mixer knows only their windows.
+// one and tells it of the voices it started; the mixer knows only their windows.
 
 #include "Mixer/AudioMixer.h"
 #include "PhantomAudio.h"
@@ -9,6 +9,7 @@
 #include "Stream/PcmWindow.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -19,8 +20,9 @@ namespace PhantomAudio
 // Why the System cannot play `stream`; empty when it can.
 [[nodiscard]] std::optional<std::string> CheckPcmStream(const PcmStream& stream);
 
-// A start whose place is not in the window yet is given to the mixer paused, so its voice exists and takes changes, and
-// is let go once the place is there. What the program asks of its pause meanwhile is remembered here.
+// Every start is given to the mixer paused, so its voice exists and takes changes, and is let go once its place is in the
+// window: at once when it is there already. What the program asks of its pause meanwhile is remembered here. The window
+// moves only after the mixer took the start, so a refused one leaves what plays or waits as it was.
 //
 // The program's thread only.
 class StreamedSounds final
@@ -35,10 +37,8 @@ public:
     std::size_t Release(const IMixerSource* source);
     void Clear() noexcept { sounds_.clear(); }
 
-    // Before a voice of the source starts at start.startFrame: `start` is paused when the place must be waited for.
-    void Prepare(const IMixerSource* source, MixerVoiceStart& start);
-    // The mixer took that start as `voice`.
-    void Started(const IMixerSource* source, VoiceId voice);
+    // The mixer took a start of the source at `frame`, given to it paused, as `voice`. `paused` is what the program asked.
+    void Started(AudioMixer& mixer, const IMixerSource* source, VoiceId voice, std::uint64_t frame, bool paused);
     // Whether the voice waits: then the pause is kept for when it is let go, and the mixer need not be told.
     [[nodiscard]] bool KeepPaused(VoiceId voice, bool paused) noexcept;
     // Lets go of the starts whose places are there now.
@@ -49,26 +49,21 @@ public:
     void WaitUntilAhead();
 
 private:
-    struct Waiting
-    {
-        // Empty until the mixer took the start.
-        std::optional<VoiceId> voice;
-        // What the program wants once the place is there.
-        bool paused{};
-    };
     struct Sound
     {
         // Shared with the core's sound and its playing voices, which can outlast this entry.
         std::shared_ptr<PcmWindow> window;
         std::unique_ptr<PcmSupply> supply;
-        // The start that waits for its place; empty while none does.
-        std::optional<Waiting> waiting;
         // The voice started last.
         VoiceId voice;
+        // While that voice waits for its place: whether the program wants it paused once the place is there.
+        std::optional<bool> waiting;
     };
 
     [[nodiscard]] const Sound* Find(const IMixerSource* source) const noexcept;
     [[nodiscard]] Sound* Find(const IMixerSource* source) noexcept;
+    // Lets the start that waits go, if its place is there or never will be.
+    static void LetGo(Sound& sound, AudioMixer& mixer);
 
     std::vector<Sound> sounds_;
 };

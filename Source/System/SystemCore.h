@@ -189,6 +189,8 @@ private:
     // Sets the mixer to the stream's rate and starts the output on it. Nothing renders while this runs.
     [[nodiscard]] std::optional<std::string> StartOn(IAudioOutput& output, const AudioOutputStream& stream);
     void CloseOutput() noexcept;
+    // Stops every voice that plays the source.
+    void StopVoicesOf(const IMixerSource* source);
     // The sound an id names; null for a stale id.
     [[nodiscard]] Sound* Find(SoundId sound) noexcept;
     // Lets the mixer take back what ended and lets go of the sources nothing plays any more.
