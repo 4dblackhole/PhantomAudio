@@ -46,7 +46,7 @@ namespace
     public:
         ~OfflineAudioOutput() override { Close(); }
 
-        AudioOutputBackend Kind() const noexcept override { return AudioOutputBackend::Offline; }
+        OutputKind Kind() const noexcept override { return OutputKind::Offline; }
         std::variant<std::vector<AudioDeviceInfo>, std::string> Devices() override { return std::vector<AudioDeviceInfo>{}; }
 
         std::variant<AudioOutputStream, std::string> Open(const AudioOutputRequest& request) override
@@ -102,7 +102,7 @@ namespace
     public:
         ~NoSoundAudioOutput() override { Close(); }
 
-        AudioOutputBackend Kind() const noexcept override { return AudioOutputBackend::NoSound; }
+        OutputKind Kind() const noexcept override { return OutputKind::NoSound; }
         std::variant<std::vector<AudioDeviceInfo>, std::string> Devices() override { return std::vector<AudioDeviceInfo>{}; }
 
         std::variant<AudioOutputStream, std::string> Open(const AudioOutputRequest& request) override

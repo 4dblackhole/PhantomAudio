@@ -76,26 +76,26 @@ namespace
     }
 
     // Starts a voice that must start.
-    MixerVoiceId MustStart(AudioMixer& mixer, const MixerVoiceStart& start, const std::string_view description)
+    VoiceId MustStart(AudioMixer& mixer, const MixerVoiceStart& start, const std::string_view description)
     {
         const auto started = mixer.StartVoice(start);
-        Check(std::holds_alternative<MixerVoiceId>(started), description);
-        return std::holds_alternative<MixerVoiceId>(started) ? std::get<MixerVoiceId>(started) : MixerVoiceId{};
+        Check(std::holds_alternative<VoiceId>(started), description);
+        return std::holds_alternative<VoiceId>(started) ? std::get<VoiceId>(started) : VoiceId{};
     }
 
     // Restarts a voice that must restart, and gives its new id.
-    MixerVoiceId MustRestart(AudioMixer& mixer, const MixerVoiceId voice, const MixerVoiceStart& start, const std::string_view description)
+    VoiceId MustRestart(AudioMixer& mixer, const VoiceId voice, const MixerVoiceStart& start, const std::string_view description)
     {
         const auto restarted = mixer.RestartVoice(voice, start);
-        Check(std::holds_alternative<MixerVoiceId>(restarted), description);
-        return std::holds_alternative<MixerVoiceId>(restarted) ? std::get<MixerVoiceId>(restarted) : voice;
+        Check(std::holds_alternative<VoiceId>(restarted), description);
+        return std::holds_alternative<VoiceId>(restarted) ? std::get<VoiceId>(restarted) : voice;
     }
 
-    MixerBusId MustCreateBus(AudioMixer& mixer, const MixerBusId parent, const std::string_view description)
+    BusId MustCreateBus(AudioMixer& mixer, const BusId parent, const std::string_view description)
     {
         const auto created = mixer.CreateBus(parent);
-        Check(std::holds_alternative<MixerBusId>(created), description);
-        return std::holds_alternative<MixerBusId>(created) ? std::get<MixerBusId>(created) : MixerBusId{};
+        Check(std::holds_alternative<BusId>(created), description);
+        return std::holds_alternative<BusId>(created) ? std::get<BusId>(created) : BusId{};
     }
 
     [[nodiscard]] bool Near(const float value, const float expected, const float tolerance = 1e-6F)
@@ -141,7 +141,7 @@ namespace
     {
         MixerRig rig(Rate);
         MemoryMixerSource source(2, Rate, IndexSignal(1000));
-        const MixerVoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
+        const VoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
         Check(rig.mixer.IsVoiceLive(voice) && rig.mixer.LiveVoices() == 1, "a started voice is live");
         const std::vector<float> out = rig.RenderMany(Block, 5);
         Check(IsIndexRun(out, 0, 1000, 0), "a source at the mixer's rate is copied frame by frame from the next block");
@@ -161,7 +161,7 @@ namespace
         start.startClock = 300;
         start.endClock = 700;
         start.startFrame = 123;
-        const MixerVoiceId voice = MustStart(rig.mixer, start, "a scheduled voice starts");
+        const VoiceId voice = MustStart(rig.mixer, start, "a scheduled voice starts");
         const std::vector<float> out = rig.RenderMany(Block, 4);
         Check(IsSilent(out, 0, 300), "a voice is silent before its start clock");
         Check(IsIndexRun(out, 300, 700, 123), "a voice starts at its start clock's frame, from its start frame");
@@ -182,7 +182,7 @@ namespace
     {
         MixerRig rig(Rate);
         MemoryMixerSource source(2, Rate, IndexSignal(4000));
-        const MixerVoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
+        const VoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
         static_cast<void>(rig.Render(Block));
         Check(!rig.mixer.SetVoiceDelay(voice, 600, 900).has_value(), "a delay is accepted");
         const std::vector<float> out = rig.RenderMany(Block, 4);
@@ -198,7 +198,7 @@ namespace
         MemoryMixerSource source(2, Rate, Constant(4000, 2, 0.5F));
         MixerVoiceStart start = StartOf(source);
         start.volume = 0.8F;
-        const MixerVoiceId voice = MustStart(rig.mixer, start, "a voice starts");
+        const VoiceId voice = MustStart(rig.mixer, start, "a voice starts");
         const std::span<const float> first = rig.Render(Block);
         Check(IsLevel(first, 0, Block, 0.4F), "a voice starts at its volume, without a ramp");
         Check(!rig.mixer.SetVoiceVolume(voice, 0.2F).has_value(), "a volume is accepted");
@@ -219,7 +219,7 @@ namespace
     {
         MixerRig rig(Rate);
         MemoryMixerSource source(2, Rate, IndexSignal(8000));
-        const MixerVoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
+        const VoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
         static_cast<void>(rig.Render(Block));
         Check(!rig.mixer.SetVoicePaused(voice, true).has_value(), "a pause is accepted");
         const std::vector<float> paused = rig.RenderMany(Block, 3);
@@ -254,7 +254,7 @@ namespace
         MixerVoiceStart start = StartOf(other);
         start.paused = true;
         start.startFrame = 40;
-        const MixerVoiceId held = MustStart(second.mixer, start, "a paused voice starts");
+        const VoiceId held = MustStart(second.mixer, start, "a paused voice starts");
         Check(IsSilent(second.RenderMany(Block, 2), 0, Block * 2), "a voice started paused does not play");
         Check(!second.mixer.SetVoicePaused(held, false).has_value(), "a resume is accepted");
         Check(IsIndexRun(second.Render(Block), 0, Block, 40), "a voice started paused plays from its start frame at once when resumed");
@@ -262,15 +262,15 @@ namespace
 
     void TestStopAndReuse()
     {
-        MixerRig rig(Rate, AudioMixerLimits{.voices = 1});
+        MixerRig rig(Rate, Limits{.voices = 1});
         MemoryMixerSource source(2, Rate, IndexSignal(8000));
-        const MixerVoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
+        const VoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
         static_cast<void>(rig.Render(Block));
         rig.mixer.StopVoice(voice);
         const std::span<const float> stopped = rig.Render(Block);
         Check(stopped[0] != 0.0F && IsSilent(stopped, MixerRampFrames, Block), "a stop fades the voice out over MixerRampFrames");
         MemoryMixerSource next(2, Rate, IndexSignal(2000));
-        const MixerVoiceId reused = MustStart(rig.mixer, StartOf(next), "the slot of a stopped voice is used again");
+        const VoiceId reused = MustStart(rig.mixer, StartOf(next), "the slot of a stopped voice is used again");
         Check(!rig.mixer.IsVoiceLive(voice) && rig.mixer.IsVoiceLive(reused), "the old id names nothing once its slot is used again");
         Check(rig.mixer.SetVoiceVolume(voice, 0.0F).has_value(), "the old id cannot change the new voice");
         rig.mixer.StopVoice(voice);
@@ -278,10 +278,10 @@ namespace
         Check(IsIndexRun(out, 0, Block * 2, 0), "stopping the old id leaves the new voice playing");
 
         // Stopped before it was ever heard: it ends without a ramp.
-        MixerRig second(Rate, AudioMixerLimits{.voices = 1});
+        MixerRig second(Rate, Limits{.voices = 1});
         MixerVoiceStart future = StartOf(source);
         future.startClock = 100000;
-        const MixerVoiceId waiting = MustStart(second.mixer, future, "a voice that waits starts");
+        const VoiceId waiting = MustStart(second.mixer, future, "a voice that waits starts");
         second.mixer.StopVoice(waiting);
         static_cast<void>(second.Render(Block));
         second.mixer.Collect();
@@ -292,11 +292,11 @@ namespace
     {
         MixerRig rig(Rate);
         MemoryMixerSource source(2, Rate, IndexSignal(8000));
-        const MixerVoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
+        const VoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
         static_cast<void>(rig.Render(Block));
         MixerVoiceStart again = StartOf(source);
         again.startFrame = 5000;
-        const MixerVoiceId restarted = MustRestart(rig.mixer, voice, again, "a restart is accepted");
+        const VoiceId restarted = MustRestart(rig.mixer, voice, again, "a restart is accepted");
         Check(IsIndexRun(rig.Render(Block), 0, Block, 5000), "a restarted voice plays from its new start frame");
         Check(rig.mixer.IsVoiceLive(restarted) && rig.mixer.LiveVoices() == 1, "a restart keeps the one voice");
         Check(restarted.slot == voice.slot && !rig.mixer.IsVoiceLive(voice), "a restart gives the voice a new id in its slot");
@@ -320,12 +320,12 @@ namespace
             {
                 MixerRig rig(Rate);
                 MemoryMixerSource source(2, Rate, IndexSignal(frames));
-                const MixerVoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
+                const VoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
                 // No Collect: after frames / Block blocks the voice has ended in the mixer and is still live here.
                 static_cast<void>(rig.RenderMany(Block, blocksBefore));
                 const auto restarted = rig.mixer.RestartVoice(voice, StartOf(source));
                 refused += std::holds_alternative<std::string>(restarted) ? 1 : 0;
-                if (!std::holds_alternative<MixerVoiceId>(restarted))
+                if (!std::holds_alternative<VoiceId>(restarted))
                     continue;
                 ++accepted;
                 const std::span<const float> out = rig.Render(Block);
@@ -340,7 +340,7 @@ namespace
         // Once Collect saw the end, the restart is refused and a new voice takes over.
         MixerRig rig(Rate);
         MemoryMixerSource source(2, Rate, IndexSignal(100));
-        const MixerVoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
+        const VoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
         static_cast<void>(rig.Render(Block));
         rig.mixer.Collect();
         Check(std::holds_alternative<std::string>(rig.mixer.RestartVoice(voice, StartOf(source))), "a restart after Collect saw the end is refused");
@@ -351,20 +351,20 @@ namespace
         // every restart sounds and the last end is still seen.
         constexpr std::uint32_t Voices = 4;
         constexpr int Rounds = 3000;
-        MixerRig crowded(Rate, AudioMixerLimits{.voices = Voices, .buses = 1});
-        std::array<MixerVoiceId, Voices> voices{};
-        for (MixerVoiceId& held : voices)
+        MixerRig crowded(Rate, Limits{.voices = Voices, .buses = 1});
+        std::array<VoiceId, Voices> voices{};
+        for (VoiceId& held : voices)
             held = MustStart(crowded.mixer, StartOf(source), "a voice starts");
         bool allSounded = true;
         for (int round = 0; round < Rounds && allSounded; ++round)
         {
             // Four voices of the same 100 frames: four times the signal.
             allSounded = IsIndexRun(crowded.Render(Block), 0, 100, 0, static_cast<float>(Voices));
-            for (MixerVoiceId& held : voices)
+            for (VoiceId& held : voices)
             {
                 const auto restarted = crowded.mixer.RestartVoice(held, StartOf(source));
-                allSounded = allSounded && std::holds_alternative<MixerVoiceId>(restarted);
-                held = allSounded ? std::get<MixerVoiceId>(restarted) : held;
+                allSounded = allSounded && std::holds_alternative<VoiceId>(restarted);
+                held = allSounded ? std::get<VoiceId>(restarted) : held;
             }
         }
         Check(allSounded, "voices restarted " + std::to_string(Rounds) + " times without a Collect sound every time");
@@ -373,7 +373,7 @@ namespace
         Check(crowded.mixer.LiveVoices() == 0, "their last ends are seen (" + std::to_string(crowded.mixer.LiveVoices()) + " live)");
         std::size_t startedAgain = 0;
         for (std::uint32_t slot = 0; slot < Voices; ++slot)
-            startedAgain += std::holds_alternative<MixerVoiceId>(crowded.mixer.StartVoice(StartOf(source))) ? 1 : 0;
+            startedAgain += std::holds_alternative<VoiceId>(crowded.mixer.StartVoice(StartOf(source))) ? 1 : 0;
         Check(startedAgain == Voices, "and every slot is free again");
         Check(crowded.heapUses == 0, "restarting around the end uses no heap (" + std::to_string(crowded.heapUses) + " uses)");
     }
@@ -409,7 +409,7 @@ namespace
             MemoryMixerSource source(2, Rate, Sine(9600, 2, 1000.0, Rate));
             MixerVoiceStart start = StartOf(source);
             start.pitch = 2.0F;
-            const MixerVoiceId voice = MustStart(rig.mixer, start, "a pitched voice starts");
+            const VoiceId voice = MustStart(rig.mixer, start, "a pitched voice starts");
             const std::vector<float> out = rig.RenderMany(Block, 20);
             const double error = WorstError(out, EdgeFrames, 4800 - EdgeFrames, [](const std::size_t frame) {
                 return std::sin(2.0 * std::numbers::pi * 2000.0 * static_cast<double>(frame) / Rate);
@@ -459,7 +459,7 @@ namespace
         {
             MixerRig rig(Rate);
             MemoryMixerSource source(2, Rate, Sine(48000, 2, 500.0, Rate));
-            const MixerVoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
+            const VoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
             static_cast<void>(rig.RenderMany(Block, 4));
             Check(!rig.mixer.SetVoicePitch(voice, 0.5F).has_value(), "a pitch is accepted");
             const std::vector<float> out = rig.RenderMany(Block, 4);
@@ -507,13 +507,13 @@ namespace
     {
         MixerRig rig(Rate);
         MemoryMixerSource source(2, Rate, Constant(100000, 2, 0.8F));
-        const MixerBusId outer = MustCreateBus(rig.mixer, MixerBusId{}, "a bus is created under the master");
-        const MixerBusId inner = MustCreateBus(rig.mixer, outer, "a bus is created under a bus");
+        const BusId outer = MustCreateBus(rig.mixer, BusId{}, "a bus is created under the master");
+        const BusId inner = MustCreateBus(rig.mixer, outer, "a bus is created under a bus");
         Check(!rig.mixer.SetBusVolume(outer, 0.5F).has_value() && !rig.mixer.SetBusVolume(inner, 0.5F).has_value(), "bus volumes are accepted");
         static_cast<void>(rig.Render(Block));
         MixerVoiceStart onOuter = StartOf(source);
         onOuter.bus = outer;
-        const MixerVoiceId outerVoice = MustStart(rig.mixer, onOuter, "a voice starts in a bus");
+        const VoiceId outerVoice = MustStart(rig.mixer, onOuter, "a voice starts in a bus");
         Check(IsLevel(rig.Render(Block), 0, Block, 0.4F), "a bus's volume multiplies its voices");
         rig.mixer.StopVoice(outerVoice);
         static_cast<void>(rig.Render(Block));
@@ -522,11 +522,11 @@ namespace
         static_cast<void>(MustStart(rig.mixer, onInner, "a voice starts in a nested bus"));
         Check(IsLevel(rig.Render(Block), 0, Block, 0.2F), "a nested bus plays through its parent's volume too");
 
-        Check(!rig.mixer.SetBusVolume(MixerBusId{}, 0.5F).has_value(), "the master volume is accepted");
+        Check(!rig.mixer.SetBusVolume(BusId{}, 0.5F).has_value(), "the master volume is accepted");
         const std::span<const float> masterRamp = rig.Render(Block);
         Check(Near(masterRamp[0], 0.2F * (1.0F - 0.5F / MixerRampFrames), 1e-5F) && IsLevel(masterRamp, MixerRampFrames, Block, 0.1F),
               "the master bus's volume ramps and multiplies everything");
-        Check(!rig.mixer.SetBusVolume(MixerBusId{}, 1.0F).has_value(), "the master volume is accepted");
+        Check(!rig.mixer.SetBusVolume(BusId{}, 1.0F).has_value(), "the master volume is accepted");
         static_cast<void>(rig.Render(Block));
 
         Check(!rig.mixer.SetBusMuted(outer, true).has_value(), "a mute is accepted");
@@ -549,8 +549,8 @@ namespace
     {
         MixerRig rig(Rate);
         MemoryMixerSource source(2, Rate, Sine(48000, 2, 1000.0, Rate));
-        const MixerBusId outer = MustCreateBus(rig.mixer, MixerBusId{}, "a bus is created");
-        const MixerBusId inner = MustCreateBus(rig.mixer, outer, "a nested bus is created");
+        const BusId outer = MustCreateBus(rig.mixer, BusId{}, "a bus is created");
+        const BusId inner = MustCreateBus(rig.mixer, outer, "a nested bus is created");
         Check(!rig.mixer.SetBusPitch(outer, 2.0F).has_value(), "a bus pitch is accepted");
         MixerVoiceStart start = StartOf(source);
         start.bus = inner;
@@ -564,23 +564,23 @@ namespace
 
     void TestBusLimit()
     {
-        MixerRig rig(Rate, AudioMixerLimits{.buses = 2});
-        const MixerBusId first = MustCreateBus(rig.mixer, MixerBusId{}, "the first bus is created");
-        static_cast<void>(MustCreateBus(rig.mixer, MixerBusId{}, "the second bus is created"));
-        Check(std::holds_alternative<std::string>(rig.mixer.CreateBus(MixerBusId{})), "a bus past the limit is refused with a reason");
+        MixerRig rig(Rate, Limits{.buses = 2});
+        const BusId first = MustCreateBus(rig.mixer, BusId{}, "the first bus is created");
+        static_cast<void>(MustCreateBus(rig.mixer, BusId{}, "the second bus is created"));
+        Check(std::holds_alternative<std::string>(rig.mixer.CreateBus(BusId{})), "a bus past the limit is refused with a reason");
         rig.mixer.DestroyBus(first);
         static_cast<void>(rig.Render(Block));
-        const MixerBusId again = MustCreateBus(rig.mixer, MixerBusId{}, "a destroyed bus's slot is used again");
+        const BusId again = MustCreateBus(rig.mixer, BusId{}, "a destroyed bus's slot is used again");
         Check(!rig.mixer.IsBusLive(first) && rig.mixer.IsBusLive(again), "the old bus id names nothing once its slot is used again");
-        rig.mixer.DestroyBus(MixerBusId{});
-        Check(rig.mixer.IsBusLive(MixerBusId{}), "the master bus cannot be destroyed");
+        rig.mixer.DestroyBus(BusId{});
+        Check(rig.mixer.IsBusLive(BusId{}), "the master bus cannot be destroyed");
     }
 
     void TestFadePoints()
     {
         MixerRig rig(Rate);
         MemoryMixerSource source(2, Rate, Constant(100000, 2, 0.5F));
-        const MixerBusId bus = MustCreateBus(rig.mixer, MixerBusId{}, "a bus is created");
+        const BusId bus = MustCreateBus(rig.mixer, BusId{}, "a bus is created");
         MixerVoiceStart start = StartOf(source);
         start.bus = bus;
         static_cast<void>(MustStart(rig.mixer, start, "a voice starts in the bus"));
@@ -606,8 +606,8 @@ namespace
         Check(!rig.mixer.ClearBusFadePoints(bus, 1500, 3000).has_value(), "clearing fade points is accepted");
         Check(IsLevel(rig.RenderMany(Block, 4), 0, Block * 4, 0.5F), "a cleared fade point no longer shapes the envelope");
 
-        MixerRig small(Rate, AudioMixerLimits{.fadePoints = 2});
-        const MixerBusId limited = MustCreateBus(small.mixer, MixerBusId{}, "a bus is created");
+        MixerRig small(Rate, Limits{.fadePoints = 2});
+        const BusId limited = MustCreateBus(small.mixer, BusId{}, "a bus is created");
         Check(!small.mixer.AddBusFadePoint(limited, 100000, 1.0F, false).has_value() && !small.mixer.AddBusFadePoint(limited, 200000, 1.0F, false).has_value(),
               "fade points up to the limit are accepted");
         Check(small.mixer.AddBusFadePoint(limited, 300000, 1.0F, false).has_value(), "a fade point past the limit is refused with a reason");
@@ -615,9 +615,9 @@ namespace
 
     void TestVoiceLimit()
     {
-        MixerRig rig(Rate, AudioMixerLimits{.voices = 4});
+        MixerRig rig(Rate, Limits{.voices = 4});
         MemoryMixerSource source(2, Rate, Constant(100000, 2, 0.1F));
-        std::vector<MixerVoiceId> voices;
+        std::vector<VoiceId> voices;
         for (int index = 0; index < 4; ++index)
             voices.push_back(MustStart(rig.mixer, StartOf(source), "a voice inside the limit starts"));
         const auto refused = rig.mixer.StartVoice(StartOf(source));
@@ -631,9 +631,9 @@ namespace
 
     void TestCommandQueueFull()
     {
-        MixerRig rig(Rate, AudioMixerLimits{.commands = 8});
+        MixerRig rig(Rate, Limits{.commands = 8});
         MemoryMixerSource source(2, Rate, Constant(100000, 2, 0.5F));
-        const MixerVoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
+        const VoiceId voice = MustStart(rig.mixer, StartOf(source), "a voice starts");
         int accepted = 0;
         std::optional<std::string> reason;
         for (int index = 0; index < 20 && !reason; ++index)
@@ -652,7 +652,7 @@ namespace
         static_cast<void>(rig.Render(Block));
         rig.mixer.Collect();
         Check(!rig.mixer.IsVoiceLive(voice), "a stop sent with a full queue still ends the voice");
-        Check(!rig.mixer.SetBusVolume(MixerBusId{}, 1.0F).has_value(), "the queue takes changes again once a block has taken them");
+        Check(!rig.mixer.SetBusVolume(BusId{}, 1.0F).has_value(), "the queue takes changes again once a block has taken them");
     }
 
     void TestSkippedFrames()
@@ -676,7 +676,7 @@ namespace
         static_cast<void>(MustStart(now.mixer, atOnce, "a voice starts at once"));
         MixerVoiceStart heldStart = StartOf(held);
         heldStart.paused = true;
-        const MixerVoiceId heldVoice = MustStart(paused.mixer, heldStart, "a paused voice starts");
+        const VoiceId heldVoice = MustStart(paused.mixer, heldStart, "a paused voice starts");
 
         constexpr std::uint64_t Gap = 1000;
         const std::span<const float> out = rig.Render(Block * 2, Gap);
@@ -710,7 +710,7 @@ namespace
         {
             MixerRig woken(Rate);
             MemoryMixerSource song(2, Rate, IndexSignal(20000));
-            const MixerVoiceId voice = MustStart(woken.mixer, StartOf(song), "a voice starts");
+            const VoiceId voice = MustStart(woken.mixer, StartOf(song), "a voice starts");
             static_cast<void>(woken.Render(Block));
             Check(!woken.mixer.SetVoicePaused(voice, true).has_value(), "a pause is accepted");
             static_cast<void>(woken.RenderMany(Block, 2));
@@ -730,7 +730,7 @@ namespace
         {
             MixerRig stopped(Rate);
             MemoryMixerSource song(2, Rate, IndexSignal(20000));
-            const MixerVoiceId voice = MustStart(stopped.mixer, StartOf(song), "a voice starts");
+            const VoiceId voice = MustStart(stopped.mixer, StartOf(song), "a voice starts");
             static_cast<void>(stopped.Render(Block));
             Check(!stopped.mixer.SetVoicePaused(voice, true).has_value(), "a pause is accepted");
             static_cast<void>(stopped.Render(Block, Gap));
@@ -743,7 +743,7 @@ namespace
         // A gap past a voice's end clock or its source's end ends it.
         MixerRig ending(Rate);
         MemoryMixerSource shortSource(2, Rate, IndexSignal(600));
-        const MixerVoiceId shortVoice = MustStart(ending.mixer, StartOf(shortSource), "a short voice starts");
+        const VoiceId shortVoice = MustStart(ending.mixer, StartOf(shortSource), "a short voice starts");
         static_cast<void>(ending.Render(Block));
         const std::span<const float> after = ending.Render(Block, Gap);
         ending.mixer.Collect();
@@ -767,11 +767,11 @@ namespace
     {
         MixerRig rig(Rate);
         MemoryMixerSource source(2, Rate, Constant(100000, 2, 0.5F));
-        const MixerBusId bus = MustCreateBus(rig.mixer, MixerBusId{}, "a bus is created");
+        const BusId bus = MustCreateBus(rig.mixer, BusId{}, "a bus is created");
         Check(!rig.mixer.SetBusVolume(bus, 0.5F).has_value(), "a bus volume is accepted");
         MixerVoiceStart start = StartOf(source);
         start.bus = bus;
-        const MixerVoiceId voice = MustStart(rig.mixer, start, "a voice starts");
+        const VoiceId voice = MustStart(rig.mixer, start, "a voice starts");
         static_cast<void>(rig.Render(Block));
         rig.mixer.Configure(44100);
         Check(rig.mixer.SampleRate() == 44100 && rig.mixer.Clock() == 0, "Configure sets the rate and starts the clock again");
@@ -784,7 +784,7 @@ namespace
         static_cast<void>(MustStart(rig.mixer, again, "a voice starts after Configure"));
         Check(IsLevel(rig.Render(Block), 0, Block, 0.25F), "a bus keeps its volume over Configure");
 
-        AudioMixer unconfigured{AudioMixerLimits{}};
+        AudioMixer unconfigured{Limits{}};
         Check(std::holds_alternative<std::string>(unconfigured.StartVoice(StartOf(source))), "a mixer without a rate refuses voices");
     }
 
@@ -813,28 +813,28 @@ namespace
         MemoryMixerSource surround(6, 96000, Constant(30000, 6, 0.01F));
         IMixerSource* const sources[] = {&stereo, &mono, &surround};
         Sequence random(7);
-        std::vector<MixerVoiceId> voices;
-        std::vector<MixerBusId> buses{MixerBusId{}};
+        std::vector<VoiceId> voices;
+        std::vector<BusId> buses{BusId{}};
         for (int block = 0; block < 200; ++block)
         {
             for (int change = 0; change < 6; ++change)
             {
                 const std::uint32_t kind = random.Below(12);
-                const MixerBusId bus = buses[random.Below(static_cast<std::uint32_t>(buses.size()))];
+                const BusId bus = buses[random.Below(static_cast<std::uint32_t>(buses.size()))];
                 if (kind < 4)
                 {
                     MixerVoiceStart start = StartOf(*sources[random.Below(3)]);
-                    start.bus = rig.mixer.IsBusLive(bus) ? bus : MixerBusId{};
+                    start.bus = rig.mixer.IsBusLive(bus) ? bus : BusId{};
                     start.pitch = 0.5F + static_cast<float>(random.Below(200)) / 100.0F;
                     start.startFrame = random.Below(20000);
                     if (random.Below(3) == 0)
                         start.startClock = rig.mixer.Clock() + random.Below(2000);
-                    if (auto started = rig.mixer.StartVoice(start); std::holds_alternative<MixerVoiceId>(started))
-                        voices.push_back(std::get<MixerVoiceId>(started));
+                    if (auto started = rig.mixer.StartVoice(start); std::holds_alternative<VoiceId>(started))
+                        voices.push_back(std::get<VoiceId>(started));
                 }
                 else if (kind < 9 && !voices.empty())
                 {
-                    const MixerVoiceId voice = voices[random.Below(static_cast<std::uint32_t>(voices.size()))];
+                    const VoiceId voice = voices[random.Below(static_cast<std::uint32_t>(voices.size()))];
                     static_cast<void>(rig.mixer.SetVoiceVolume(voice, static_cast<float>(random.Below(100)) / 100.0F));
                     static_cast<void>(rig.mixer.SetVoicePaused(voice, random.Below(2) == 0));
                     static_cast<void>(rig.mixer.SetVoicePitch(voice, 0.25F + static_cast<float>(random.Below(300)) / 100.0F));
@@ -843,8 +843,8 @@ namespace
                 }
                 else if (kind == 9 && buses.size() < 40)
                 {
-                    if (auto created = rig.mixer.CreateBus(rig.mixer.IsBusLive(bus) ? bus : MixerBusId{}); std::holds_alternative<MixerBusId>(created))
-                        buses.push_back(std::get<MixerBusId>(created));
+                    if (auto created = rig.mixer.CreateBus(rig.mixer.IsBusLive(bus) ? bus : BusId{}); std::holds_alternative<BusId>(created))
+                        buses.push_back(std::get<BusId>(created));
                 }
                 else if (kind == 10 && buses.size() > 1)
                 {
@@ -871,7 +871,7 @@ namespace
                 break;
             }
             rig.mixer.Collect();
-            std::erase_if(voices, [&rig](const MixerVoiceId voice) { return !rig.mixer.IsVoiceLive(voice); });
+            std::erase_if(voices, [&rig](const VoiceId voice) { return !rig.mixer.IsVoiceLive(voice); });
         }
         Check(rig.heapUses == 0, "rendering asks nothing of the heap (" + std::to_string(rig.heapUses) + " uses)");
     }
@@ -890,7 +890,7 @@ namespace
     // which it could not do if the two shared a lock (the heap's included).
     void TestRenderWhileClientFrozen()
     {
-        AudioMixer mixer{AudioMixerLimits{.voices = 16, .commands = 256}};
+        AudioMixer mixer{Limits{.voices = 16, .commands = 256}};
         mixer.Configure(Rate);
         MemoryMixerSource stereo(2, Rate, IndexSignal(30000));
         MemoryMixerSource mono(1, 44100, Sine(30000, 1, 440.0, 44100.0));
@@ -905,32 +905,32 @@ namespace
             // A voice and the source it reads, which a restart must name.
             struct Held
             {
-                MixerVoiceId voice;
+                VoiceId voice;
                 IMixerSource* source{};
             };
             std::vector<Held> voices;
-            std::vector<MixerBusId> buses{MixerBusId{}};
+            std::vector<BusId> buses{BusId{}};
             while (!stop.load(std::memory_order_relaxed))
             {
                 MixerVoiceStart start = StartOf(random.Below(2) == 0 ? static_cast<IMixerSource&>(stereo) : mono);
                 start.bus = buses[random.Below(static_cast<std::uint32_t>(buses.size()))];
-                if (auto started = mixer.StartVoice(start); std::holds_alternative<MixerVoiceId>(started))
-                    voices.push_back({std::get<MixerVoiceId>(started), start.source});
+                if (auto started = mixer.StartVoice(start); std::holds_alternative<VoiceId>(started))
+                    voices.push_back({std::get<VoiceId>(started), start.source});
                 if (!voices.empty())
                 {
                     Held& held = voices[random.Below(static_cast<std::uint32_t>(voices.size()))];
                     static_cast<void>(mixer.SetVoiceVolume(held.voice, 0.5F));
                     MixerVoiceStart again = start;
                     again.source = held.source;
-                    if (auto restarted = mixer.RestartVoice(held.voice, again); std::holds_alternative<MixerVoiceId>(restarted))
-                        held.voice = std::get<MixerVoiceId>(restarted);
+                    if (auto restarted = mixer.RestartVoice(held.voice, again); std::holds_alternative<VoiceId>(restarted))
+                        held.voice = std::get<VoiceId>(restarted);
                     if (random.Below(2) == 0)
                         mixer.StopVoice(held.voice);
                 }
                 if (random.Below(50) == 0 && buses.size() < 8)
                 {
-                    if (auto created = mixer.CreateBus(MixerBusId{}); std::holds_alternative<MixerBusId>(created))
-                        buses.push_back(std::get<MixerBusId>(created));
+                    if (auto created = mixer.CreateBus(BusId{}); std::holds_alternative<BusId>(created))
+                        buses.push_back(std::get<BusId>(created));
                 }
                 if (random.Below(80) == 0 && buses.size() > 1)
                 {
@@ -1019,7 +1019,7 @@ namespace
     // Every voice in use: the 257th start is refused and the 256 go on; a block of them is timed.
     void StressFullVoices()
     {
-        const AudioMixerLimits limits;
+        const Limits limits;
         MixerRig idle(Rate);
         const BlockTimes idleTimes = TimeBlocks(idle, DeviceBlock, 200);
 
@@ -1034,7 +1034,7 @@ namespace
             const std::uint32_t sourceRate = load.sourceRate;
             MixerRig rig(Rate);
             MemoryMixerSource source(2, sourceRate, Sine(960000, 2, 440.0, sourceRate));
-            std::vector<MixerVoiceId> voices;
+            std::vector<VoiceId> voices;
             for (std::uint32_t index = 0; index < limits.voices; ++index)
             {
                 MixerVoiceStart start = StartOf(source);
@@ -1069,7 +1069,7 @@ namespace
             int restarted = 0;
             for (std::uint32_t index = 0; index < limits.voices; ++index)
             {
-                restarted += std::holds_alternative<MixerVoiceId>(rig.mixer.StartVoice(StartOf(source))) ? 1 : 0;
+                restarted += std::holds_alternative<VoiceId>(rig.mixer.StartVoice(StartOf(source))) ? 1 : 0;
                 if (index % 64 == 63)
                     static_cast<void>(rig.Render(DeviceBlock));
             }
@@ -1081,10 +1081,10 @@ namespace
     // arrive, and nothing is left hanging.
     void StressFullCommandQueue()
     {
-        const AudioMixerLimits limits;
+        const Limits limits;
         MixerRig rig(Rate);
         MemoryMixerSource source(2, Rate, Constant(480000, 2, 0.001F));
-        std::vector<MixerVoiceId> voices;
+        std::vector<VoiceId> voices;
         for (int index = 0; index < 32; ++index)
             voices.push_back(MustStart(rig.mixer, StartOf(source), "a voice starts"));
         static_cast<void>(rig.Render(DeviceBlock));
@@ -1098,14 +1098,14 @@ namespace
                 accepted += wasRefused ? 0 : 1;
             }
             // With the queue full, every voice is stopped and started again.
-            for (MixerVoiceId& voice : voices)
+            for (VoiceId& voice : voices)
                 rig.mixer.StopVoice(voice);
             static_cast<void>(rig.Render(DeviceBlock));
             rig.mixer.Collect();
             static_cast<void>(rig.Render(DeviceBlock));
             rig.mixer.Collect();
             Check(rig.mixer.LiveVoices() == 0, "stops sent with a full queue end their voices");
-            for (MixerVoiceId& voice : voices)
+            for (VoiceId& voice : voices)
                 voice = MustStart(rig.mixer, StartOf(source), "a voice starts again after the queue was full");
             static_cast<void>(rig.Render(DeviceBlock));
         }
@@ -1120,7 +1120,7 @@ namespace
     {
         MixerRig rig(Rate);
         MemoryMixerSource hit(2, 44100, Sine(22050, 2, 880.0, 44100.0));
-        std::optional<MixerVoiceId> sounding;
+        std::optional<VoiceId> sounding;
         std::size_t mostLive = 0;
         int refused = 0;
         constexpr std::uint32_t SmallBlock = 64;
@@ -1130,7 +1130,7 @@ namespace
                 rig.mixer.StopVoice(*sounding);
             const auto started = rig.mixer.StartVoice(StartOf(hit));
             refused += std::holds_alternative<std::string>(started) ? 1 : 0;
-            sounding = std::holds_alternative<MixerVoiceId>(started) ? std::optional(std::get<MixerVoiceId>(started)) : std::nullopt;
+            sounding = std::holds_alternative<VoiceId>(started) ? std::optional(std::get<VoiceId>(started)) : std::nullopt;
             static_cast<void>(rig.Render(SmallBlock));
             rig.mixer.Collect();
             mostLive = std::max(mostLive, rig.mixer.LiveVoices());
@@ -1139,7 +1139,7 @@ namespace
         Check(mostLive <= 3, "a sound started again every block keeps at most the fading voices alive (" + std::to_string(mostLive) + ")");
 
         MemoryMixerSource music(2, Rate, IndexSignal(60000));
-        MixerVoiceId voice = MustStart(rig.mixer, StartOf(music), "a voice starts");
+        VoiceId voice = MustStart(rig.mixer, StartOf(music), "a voice starts");
         bool exact = true;
         Sequence random(3);
         if (sounding)
@@ -1150,8 +1150,8 @@ namespace
             MixerVoiceStart again = StartOf(music);
             again.startFrame = random.Below(50000);
             const auto restarted = rig.mixer.RestartVoice(voice, again);
-            exact = std::holds_alternative<MixerVoiceId>(restarted);
-            voice = exact ? std::get<MixerVoiceId>(restarted) : voice;
+            exact = std::holds_alternative<VoiceId>(restarted);
+            voice = exact ? std::get<VoiceId>(restarted) : voice;
             exact = exact && IsIndexRun(rig.Render(SmallBlock), 0, SmallBlock, static_cast<std::size_t>(again.startFrame));
         }
         Check(exact, "a voice restarted every block plays from each new place at once");

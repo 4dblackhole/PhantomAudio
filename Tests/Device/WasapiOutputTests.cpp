@@ -387,7 +387,7 @@ namespace
         {
             const AudioDeviceInfo& device = (*devices)[index];
             Check(device.driverIndex == static_cast<int>(index), "each device knows its place");
-            Check(device.backend == AudioOutputBackend::Wasapi && !device.name.empty(), "each device has a name");
+            Check(device.backend == OutputKind::Wasapi && !device.name.empty(), "each device has a name");
             Check(device.sampleRate > 0 && device.speakerChannels > 0, "each device has a format");
         }
         Check(!output.Update().devicesChanged, "nothing changed since the list was made");

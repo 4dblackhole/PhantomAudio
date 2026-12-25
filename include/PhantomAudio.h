@@ -3,7 +3,9 @@
 // PhantomAudio: an audio engine for Windows, as a static library. This header is all of it that a program sees.
 //
 // Only numbers, plain structs and function pointers cross from the program to the library and back, so the two may be
-// compiled with different options. Nothing here needs Windows.h or another header.
+// compiled with different options. Nothing here needs Windows.h or another header of the program's.
+
+#include <cstdint>
 
 namespace PhantomAudio
 {
@@ -17,4 +19,252 @@ using FailureHandler = void (*)(const char* report) noexcept;
 // the report to stderr and to the debugger.
 void SetFailureHandler(FailureHandler handler) noexcept;
 
+// ---- What a call answers -------------------------------------------------------------------------------------------
+
+// An expected failure, as a value. `failure` is null when the call was done; otherwise it says why not, in text that
+// lives until the next call on the same System.
+struct Result
+{
+    const char* failure{}; // borrowed from the System
+};
+
+// The same for a call that makes something: `id` means nothing when `failure` is set.
+template <class Id>
+struct Made
+{
+    Id id{};
+    const char* failure{}; // borrowed from the System
+};
+
+// ---- Ids -----------------------------------------------------------------------------------------------------------
+
+// A key to something the System owns. A key whose thing is gone (a voice that ended, a released sound) is stale: a
+// call with it does nothing and answers as for a voice that does not play. No live thing has generation 0.
+struct SoundId
+{
+    std::uint32_t slot{};
+    std::uint32_t generation{};
+    friend bool operator==(const SoundId&, const SoundId&) = default;
+};
+
+struct VoiceId
+{
+    std::uint32_t slot{};
+    std::uint32_t generation{};
+    friend bool operator==(const VoiceId&, const VoiceId&) = default;
+};
+
+// The default value is the master bus, which every System has and which is never destroyed.
+struct BusId
+{
+    std::uint32_t slot{};
+    std::uint32_t generation{};
+    friend bool operator==(const BusId&, const BusId&) = default;
+};
+
+// ---- Output and devices --------------------------------------------------------------------------------------------
+
+enum class OutputKind : std::uint8_t
+{
+    // The best one there is: WASAPI, and NoSound while no device can play.
+    Automatic,
+    Wasapi,
+    // Not there yet: asking for it is refused.
+    Asio,
+    // No device: a thread paces the clock by the system clock.
+    NoSound,
+    // No device and no thread: every Update renders the blocks asked for (MP4 export, tests).
+    Offline,
+};
+
+inline constexpr int NoDevice = -1;
+// A sample rate left to the device.
+inline constexpr int DeviceRate = 0;
+
+struct DeviceInfo
+{
+    OutputKind kind{OutputKind::Automatic};
+    int index{};
+    // UTF-8. Lives until the next Update or change of output of the System it came from.
+    const char* name{};
+    int sampleRate{};
+    int channels{};
+};
+
+// The stream that plays now.
+struct StreamInfo
+{
+    OutputKind kind{OutputKind::NoSound};
+    // NoDevice on an output without devices.
+    int device{NoDevice};
+    int sampleRate{};
+    // Frames the mixer renders at a time.
+    std::uint32_t blockFrames{};
+    // Frames between the mixer and the device's own buffer.
+    std::uint32_t bufferFrames{};
+    // False for Offline: its clock does not follow the system clock.
+    bool realTime{true};
+};
+
+// ---- The clock -----------------------------------------------------------------------------------------------------
+
+// The clock counts the frames mixed since the System began, at the stream's rate. It does not start over when the
+// device or the stream changes: the sound of clock value C is heard at the same time on the system clock whichever
+// stream plays it. To keep that, the clock skips frames when a stream is late and stands still, playing silence, when
+// a stream is early.
+
+// No time given, for a voice's start or end.
+inline constexpr std::uint64_t NoClock = ~std::uint64_t{0};
+
+// What the output's thread says of every block, after it mixed it.
+struct BlockInfo
+{
+    // Interleaved, `frames` x `channels`; lives during the call.
+    const float* samples{};
+    std::uint32_t frames{};
+    std::uint32_t channels{};
+    // QueryPerformanceCounter when the output asked for the block.
+    std::int64_t performanceCounterTicks{};
+    // The clock after the block.
+    std::uint64_t clock{};
+    // Whether the clock moved in this block. It does not while the timeline waits for a stream that is early.
+    bool clockMoved{};
+};
+
+// Called on the output's thread: it must not lock, allocate or wait.
+using BlockObserver = void (*)(void* context, const BlockInfo& block) noexcept;
+
+// ---- Sounds --------------------------------------------------------------------------------------------------------
+
+// Decoded PCM in the program's memory, which the System reads and never copies. The program keeps it unchanged until
+// `release` is called, once, on the thread that calls the System: after ReleaseSound and after the last voice that
+// played it ended, or when the System shuts down. A sound that CreateSound refused is not released: it stays the
+// program's.
+struct PcmMemory
+{
+    // Interleaved, `frames` x `channels`.
+    const float* samples{};
+    std::uint64_t frames{};
+    std::uint32_t channels{};
+    std::uint32_t sampleRate{};
+    void (*release)(void* owner) noexcept {};
+    void* owner{}; // the program's, handed to `release` untouched
+};
+
+// ---- Voices --------------------------------------------------------------------------------------------------------
+
+struct VoiceStart
+{
+    BusId bus;
+    float volume{1.0F};
+    // A factor on the sound's own rate.
+    float pitch{1.0F};
+    bool paused{};
+    // The clock values at which the voice begins and ends to sound; NoClock: at once, and at the sound's end.
+    std::uint64_t startClock{NoClock};
+    std::uint64_t endClock{NoClock};
+    // The sound's frame the voice starts from.
+    std::uint64_t startFrame{};
+};
+
+// ---- The System ----------------------------------------------------------------------------------------------------
+
+struct Limits
+{
+    std::uint32_t voices{256};
+    std::uint32_t buses{64};
+    // Changes the program can make between two blocks.
+    std::uint32_t commands{4096};
+    std::uint32_t fadePoints{64};
+};
+
+struct Config
+{
+    OutputKind output{OutputKind::Automatic};
+    // NoDevice: the system's default device, followed when it changes.
+    int device{NoDevice};
+    int sampleRate{DeviceRate};
+    std::uint32_t blockFrames{256};
+    Limits limits;
+    BlockObserver observer{};
+    void* observerContext{}; // the program's, handed to `observer` untouched
+};
+
+// Receives one line of what the System did by itself (a device that went away, a stream that changed, frames it
+// skipped or waited). The text lives during the call.
+using RecordSink = void (*)(void* context, const char* record);
+
+// Owns everything: the output, the mixer, the sounds, voices and buses. One thread makes it, calls it and ends it;
+// only BlockObserver runs elsewhere. It does not move.
+class System final
+{
+public:
+    System();
+    ~System();
+    System(const System&) = delete;
+    System& operator=(const System&) = delete;
+
+    // Opens the output and starts it. A System that failed to start, or was shut down, can be started again.
+    [[nodiscard]] Result Start(const Config& config);
+    // Stops every voice, closes the output and releases every sound. The clock is gone with it.
+    void Shutdown() noexcept;
+    [[nodiscard]] bool Running() const noexcept;
+
+    // Follows devices (the default one changing, a device going away or coming back), lets go of voices that ended
+    // and, on Offline, renders. Called every frame.
+    void Update();
+    void TakeRecords(RecordSink sink, void* context);
+
+    // -- Output and devices
+    [[nodiscard]] OutputKind RequestedOutput() const noexcept;
+    [[nodiscard]] StreamInfo Stream() const noexcept;
+    [[nodiscard]] Result SetOutput(OutputKind kind);
+    [[nodiscard]] int DeviceCount() const noexcept;
+    [[nodiscard]] DeviceInfo Device(int index) const noexcept;
+    // From then on the device is the chosen one and the default device is no longer followed.
+    [[nodiscard]] Result SetDevice(int index);
+    // DeviceRate when none was asked for.
+    [[nodiscard]] int RequestedSampleRate() const noexcept;
+    [[nodiscard]] Result SetSampleRate(int sampleRate);
+    [[nodiscard]] Result SetBlockFrames(std::uint32_t blockFrames);
+
+    // -- Clock
+    [[nodiscard]] std::uint64_t Clock() const noexcept;
+    // Frames from a block being mixed to its being heard, as the device said of the newest block.
+    [[nodiscard]] std::uint32_t OutputLatencyFrames() const noexcept;
+    // Goes up whenever the clock's relation to the system clock began anew: a stream started, or the clock stood
+    // still to wait. Whoever estimates the clock between blocks from BlockObserver's history forgets it then.
+    [[nodiscard]] std::uint64_t ClockEpoch() const noexcept;
+
+    // -- Sounds
+    [[nodiscard]] Made<SoundId> CreateSound(const PcmMemory& pcm);
+    // Stops the sound's voices (they fade out over a few blocks) and lets go of it once they ended.
+    void ReleaseSound(SoundId sound);
+
+    // -- Voices
+    [[nodiscard]] Made<VoiceId> Play(SoundId sound, const VoiceStart& start);
+    // Starts a live voice over, in place, on the same sound: the key changes. Refused for a voice that ended.
+    [[nodiscard]] Made<VoiceId> Restart(VoiceId voice, const VoiceStart& start);
+    void Stop(VoiceId voice);
+    [[nodiscard]] Result SetPaused(VoiceId voice, bool paused);
+    [[nodiscard]] Result SetVolume(VoiceId voice, float volume);
+    [[nodiscard]] Result SetPitch(VoiceId voice, float pitch);
+    [[nodiscard]] Result SetDelay(VoiceId voice, std::uint64_t startClock, std::uint64_t endClock);
+    [[nodiscard]] bool IsPlaying(VoiceId voice) const noexcept;
+    [[nodiscard]] std::uint32_t LiveVoices() const noexcept;
+
+    // -- Buses
+    [[nodiscard]] Made<BusId> CreateBus(BusId parent);
+    void DestroyBus(BusId bus);
+    [[nodiscard]] Result SetBusVolume(BusId bus, float volume);
+    [[nodiscard]] Result SetBusPitch(BusId bus, float pitch);
+    [[nodiscard]] Result SetBusMuted(BusId bus, bool muted);
+    // The bus's volume at a clock value: a step there, or a ramp to it from the point before.
+    [[nodiscard]] Result AddBusFadePoint(BusId bus, std::uint64_t clock, float volume, bool ramp);
+    [[nodiscard]] Result ClearBusFadePoints(BusId bus, std::uint64_t beginClock, std::uint64_t endClock);
+
+private:
+    struct State;
+    State* state_; // style-allow(raw-pointer-member): owned, made and deleted by System; the header names no std type
+};
 } // namespace PhantomAudio

@@ -107,7 +107,7 @@ namespace
     // What a list says about a device; the parts Windows does not know stay empty.
     [[nodiscard]] AudioDeviceInfo Describe(IMMDevice& device)
     {
-        AudioDeviceInfo info{.backend = AudioOutputBackend::Wasapi};
+        AudioDeviceInfo info{.backend = OutputKind::Wasapi};
         ComPtr<IPropertyStore> store;
         if (FAILED(device.OpenPropertyStore(STGM_READ, &store)))
             return info;
