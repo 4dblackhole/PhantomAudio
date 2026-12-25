@@ -29,6 +29,7 @@
     <ClInclude Include="Output\AudioOutput.h"><Filter>Output</Filter></ClInclude>
     <ClInclude Include="Output\AudioOutputPacer.h"><Filter>Output</Filter></ClInclude>
     <ClInclude Include="Output\AudioStreamHandover.h"><Filter>Output</Filter></ClInclude>
+    <ClInclude Include="Output\ClockPaceLoop.h"><Filter>Output</Filter></ClInclude>
     <ClCompile Include="Output\DevicelessAudioOutput.cpp"><Filter>Output</Filter></ClCompile>
     <ClInclude Include="Output\Wasapi\DeviceSampleWriter.h"><Filter>Output\Wasapi</Filter></ClInclude>
     <ClCompile Include="Output\Wasapi\DeviceSampleWriter.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
@@ -43,6 +44,8 @@
     <ClInclude Include="Output\Wasapi\WasapiSharedStream.h"><Filter>Output\Wasapi</Filter></ClInclude>
     <ClCompile Include="Output\Wasapi\WasapiSharedStream.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
     <ClInclude Include="System\MemorySource.h"><Filter>System</Filter></ClInclude>
+    <ClInclude Include="System\PacedSource.h"><Filter>System</Filter></ClInclude>
+    <ClCompile Include="System\PacedSource.cpp"><Filter>System</Filter></ClCompile>
     <ClInclude Include="System\SystemCore.h"><Filter>System</Filter></ClInclude>
     <ClCompile Include="System\SystemCore.cpp"><Filter>System</Filter></ClCompile>
     <ClInclude Include="Stream\PcmSupply.h"><Filter>Stream</Filter></ClInclude>
