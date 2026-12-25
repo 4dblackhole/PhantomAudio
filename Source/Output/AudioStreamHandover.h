@@ -70,8 +70,8 @@ struct AudioStreamJoin
 //   made up for at once, by a cut, and not slowly.
 // - A stream that is left alone is brought back to the line by its pace, at up to a millisecond a second.
 // - A device whose clock is further off than the pace may go (a thousandth): the pace stays at its limit and the
-//   line follows the rest, as it does on a stream that is not matched. Until the loop has learned that, the rest
-//   is found as shifts are (a few cuts in the stream's first seconds).
+//   line follows the rest from a quarter of a millisecond off, as it does on a stream that is not matched. Until the
+//   loop has learned that, the rest is found as shifts are (a few cuts in the stream's first seconds).
 //
 // Begin and Forget are called while no stream renders; Take on the thread that renders.
 class AudioStreamHandover final
@@ -236,9 +236,11 @@ private:
             // answers, so the pace waits for the check, unless the stream is one that is no longer cut.
             if (!checking_ || alone_)
                 pace = pace_.Follow((said - line_) / sampleRate_, seconds);
-            // A clock the pace cannot match: the rest is followed.
+            // A clock the pace cannot match: the rest is followed, from a quarter of a millisecond off. The stream
+            // stays that far off its line, so a clock that is within the limit after all comes back to the line
+            // and is matched again.
             if (pace_.AtLimit())
-                FollowLine(said, block.frames);
+                FollowLine(said - std::clamp(said - line_, -BeyondFrames(), BeyondFrames()), block.frames);
             return false;
         }
         // A stream checked from its start has no say about the line yet.
@@ -246,6 +248,9 @@ private:
             FollowLine(said, block.frames);
         return false;
     }
+
+    // How far off its line a stream stays whose clock the pace cannot match: half the tolerance.
+    [[nodiscard]] double BeyondFrames() const noexcept { return static_cast<double>(sampleRate_) / (ToleranceDivisor * 2); }
 
     // The line moves towards where the block says the timeline is heard, by up to a millisecond a second.
     void FollowLine(const double said, const std::uint32_t frames) noexcept

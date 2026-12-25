@@ -248,6 +248,16 @@ namespace
         Check(atFirst <= 12 && beyond.shifts == atFirst, "and is not cut once that is known");
         Check(std::abs(followed) > 4.0 && std::abs(followed) < 8.0, "the line follows the rest: 6 ms a minute for 100 ppm");
 
+        // Just within (990 ppm): however the loop got there, the stream is matched and not followed.
+        PacedTimeline within(ClockPaceLoop::Limit - 10e-6);
+        static_cast<void>(within.Play(60, 0.0));
+        const int withinAtFirst = within.shifts;
+        const double withinAfterAMinute = within.line;
+        const double withinOff = within.Play(60, withinAfterAMinute) / FramesPerMillisecond;
+        std::cout << "a device clock 990 ppm off: " << withinAtFirst << " cuts in the first minute, " << within.shifts - withinAtFirst
+                  << " in the second, in which the timeline stayed within " << withinOff << " ms; pace " << PartsPerMillion(within.pace) << " ppm\n";
+        Check(within.shifts == withinAtFirst && withinOff < 0.05, "a clock just within the limit is matched: the timeline stays where it is heard");
+
         // Far beyond (0.4 %): the line cannot follow that either. After a few cuts the stream is left alone, as a
         // device that keeps moving is.
         PacedTimeline far(-0.004);
@@ -434,6 +444,10 @@ namespace
         // The clock at which the saw's frame 0 plays.
         std::uint64_t sawStartClock{};
         std::vector<double> lines;
+        // Whether the device's stream says that it plays by a clock of its own.
+        bool ownClock{true};
+        // How far from a whole frame of the saw a heard sample was at the most.
+        double betweenFrames{};
     };
 
     // An output that stands for a device with a clock of its own and plays as fast as Update is called: a second of
@@ -452,7 +466,8 @@ namespace
         [[nodiscard]] std::variant<AudioOutputStream, std::string> Open(const AudioOutputRequest&) override
         {
             samples_.assign(static_cast<std::size_t>(BlockFrames) * 2, 0.0F);
-            return AudioOutputStream{.sampleRate = Rate, .blockFrames = BlockFrames, .bufferFrames = DeviceLatency, .deviceIndex = 0, .realTime = true, .ownClock = true};
+            return AudioOutputStream{.sampleRate = Rate, .blockFrames = BlockFrames, .bufferFrames = DeviceLatency, .deviceIndex = 0, .realTime = true,
+                                     .ownClock = listening_.ownClock};
         }
         [[nodiscard]] std::optional<std::string> Start(IAudioOutputSource& source) override
         {
@@ -497,6 +512,7 @@ namespace
                     continue;
                 const double value = static_cast<double>(samples_[static_cast<std::size_t>(frame) * 2]) * SawSource::Period;
                 const double sawFrame = value + std::round((guess - value) / SawSource::Period) * SawSource::Period;
+                listening_.betweenFrames = std::max(listening_.betweenFrames, std::abs(value - std::round(value)));
                 known_ = true;
                 lastSawFrame_ = sawFrame;
                 lastDeviceFrame_ = deviceFrame;
@@ -516,37 +532,46 @@ namespace
         double lastDeviceFrame_{};
     };
 
+    struct Played
+    {
+        double pace{1.0};
+        std::uint64_t clock{};
+    };
+
+    // A System plays the saw by its start clock on the test's device for `seconds`.
+    [[nodiscard]] Played PlayOnTheDevice(Listening& listening, const int seconds)
+    {
+        listening.lines.reserve(static_cast<std::size_t>(seconds) * BlocksPerSecond);
+        SystemCore core([&listening](const OutputKind kind) -> std::unique_ptr<IAudioOutput> {
+            if (kind == OutputKind::Wasapi)
+                return std::make_unique<FastDeviceOutput>(listening);
+            return CreateAudioOutput(kind);
+        });
+        SystemSettings settings;
+        settings.blockFrames = BlockFrames;
+        settings.limits.voices = 4;
+        Check(!core.Start(settings).has_value(), "a System starts on the device");
+        const std::variant<SoundId, std::string> sound = core.CreateSound(std::make_shared<SawSource>());
+        MixerVoiceStart start;
+        start.startClock = listening.sawStartClock;
+        const bool plays = std::holds_alternative<SoundId>(sound) && std::holds_alternative<VoiceId>(core.Play(std::get<SoundId>(sound), start));
+        Check(plays, "the saw plays by its start clock");
+        for (int second = 0; second < seconds; ++second)
+            core.Update();
+        const Played played{.pace = core.ClockPace(), .clock = core.Clock()};
+        core.Shutdown();
+        return played;
+    }
+
     void TestTenMinutesOnADevice()
     {
         constexpr int Seconds = 600;
         for (const double partsPerMillion : {100.0, -100.0})
         {
             Listening listening{.device = DeviceClock{partsPerMillion / 1e6}, .sawStartClock = Rate / 10, .lines = {}};
-            listening.lines.reserve(static_cast<std::size_t>(Seconds) * BlocksPerSecond);
-            double pace = 1.0;
-            std::uint64_t clock = 0;
-            {
-                SystemCore core([&listening](const OutputKind kind) -> std::unique_ptr<IAudioOutput> {
-                    if (kind == OutputKind::Wasapi)
-                        return std::make_unique<FastDeviceOutput>(listening);
-                    return CreateAudioOutput(kind);
-                });
-                SystemSettings settings;
-                settings.blockFrames = BlockFrames;
-                settings.limits.voices = 4;
-                Check(!core.Start(settings).has_value(), "a System starts on the device");
-                const std::variant<SoundId, std::string> sound = core.CreateSound(std::make_shared<SawSource>());
-                MixerVoiceStart start;
-                start.startClock = listening.sawStartClock;
-                const bool plays = std::holds_alternative<SoundId>(sound) &&
-                                   std::holds_alternative<VoiceId>(core.Play(std::get<SoundId>(sound), start));
-                Check(plays, "the saw plays by its start clock");
-                for (int second = 0; second < Seconds; ++second)
-                    core.Update();
-                pace = core.ClockPace();
-                clock = core.Clock();
-                core.Shutdown();
-            }
+            const Played played = PlayOnTheDevice(listening, Seconds);
+            const double pace = played.pace;
+            const std::uint64_t clock = played.clock;
 
             const std::string name = " (" + std::to_string(partsPerMillion) + " ppm)";
             Check(listening.lines.size() > static_cast<std::size_t>(Seconds - 2) * BlocksPerSecond, "the saw is heard in every block" + name);
@@ -576,7 +601,20 @@ namespace
             const double systemFrames = listening.device.SystemFrames(static_cast<double>(Seconds) * Rate);
             Check(std::abs(static_cast<double>(clock) - systemFrames) < 0.5 * FramesPerMillisecond + 16.0,
                   "the clock counted the system clock's frames" + name + ": " + std::to_string(clock) + " for " + std::to_string(systemFrames));
+            Check(listening.betweenFrames > 0.01, "what is heard there is read between the timeline's frames" + name);
         }
+    }
+
+    // A stream that does not say it plays by a device's clock is mixed as it was: every sample is the timeline's.
+    void TestAStreamWithoutItsOwnClock()
+    {
+        constexpr int Seconds = 60;
+        Listening listening{.device = DeviceClock{100.0 / 1e6}, .sawStartClock = Rate / 10, .lines = {}, .ownClock = false};
+        const Played played = PlayOnTheDevice(listening, Seconds);
+        Check(played.pace == 1.0, "a stream without a clock of its own is not paced");
+        Check(played.clock == static_cast<std::uint64_t>(Seconds) * Rate, "its clock counts the frames it was asked for");
+        Check(listening.lines.size() > static_cast<std::size_t>(Seconds - 2) * BlocksPerSecond && listening.betweenFrames == 0.0,
+              "and what it plays is the timeline's samples, none between two frames");
     }
 } // namespace
 
@@ -589,5 +627,6 @@ int TestClockPace()
     TestClocksBeyondTheLimit();
     TestPacedSource();
     TestTenMinutesOnADevice();
+    TestAStreamWithoutItsOwnClock();
     return failureCount;
 }
