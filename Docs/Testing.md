@@ -14,6 +14,8 @@
 | 시험 | 보는 것 |
 | --- | --- |
 | Cpu `contract-failure` | 자식 프로세스가 전제를 어기면 무엇·어디·함수가 담긴 보고 뒤에 종료 코드 3, 정한 함수가 보고를 받음, 긴 보고는 잘림 |
+| Cpu `mixer` | 믹서가 섞는 것을 샘플 단위로: clock으로 시작·끝, ramp, 일시정지, bus, fade point, pitch와 리샘플, 건너뛴 장치 시간. 한도(voice·bus·명령·fade point)를 넘으면 거절. 렌더링이 heap을 쓰지 않고, Client 스레드가 어디서 멈춰 있어도 기다리지 않음 |
+| Cpu `mixer-stress` | voice를 모두 쓰고, 명령 큐를 채우고, 한 소리를 되도록 빨리 다시 시작. 블록 하나에 걸린 시간을 출력 |
 | Cpu `public-header` | 공개 헤더가 혼자 컴파일되고 `Windows.h`를 끌어오지 않음, lib와 링크됨 |
 | Cpu `support` | 핸들의 이동과 닫힘, 2만 번 뒤 남은 핸들 없음, COM apartment의 짝 |
 | Device `default-device` | COM과 기본 재생 장치가 있음. 소리는 나지 않음 |

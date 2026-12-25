@@ -40,6 +40,13 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\include\PhantomAudio.h" />
+    <ClInclude Include="Mixer\AudioMixer.h" />
+    <ClInclude Include="Mixer\FixedStorage.h" />
+    <ClInclude Include="Mixer\MixerResampler.h" />
+    <ClInclude Include="Mixer\SpscQueue.h" />
+    <ClCompile Include="Mixer\AudioMixer.cpp" />
+    <ClCompile Include="Mixer\MixerResampler.cpp" />
+    <ClInclude Include="Output\AudioOutput.h" />
     <ClInclude Include="Support\ComApartment.h" />
     <ClInclude Include="Support\ContractFailure.h" />
     <ClInclude Include="Support\UniqueHandle.h" />
