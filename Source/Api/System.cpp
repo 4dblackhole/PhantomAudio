@@ -192,6 +192,13 @@ void System::ReleaseSound(const SoundId sound)
     state_->core.ReleaseSound(sound);
 }
 
+Made<SoundId> System::CreateStream(const PcmStream& stream)
+{
+    if (std::optional<std::string> invalid = CheckPcmStream(stream))
+        return state_->Answer(std::variant<SoundId, std::string>(std::move(*invalid)));
+    return state_->Answer(state_->core.CreateStream(stream));
+}
+
 Made<VoiceId> System::Play(const SoundId sound, const VoiceStart& start)
 {
     return state_->Answer(state_->core.Play(sound, StartOf(start)));
@@ -210,8 +217,7 @@ void System::Stop(const VoiceId voice)
 
 Result System::SetPaused(const VoiceId voice, const bool paused)
 {
-    AudioMixer* const mixer = state_->core.Mixer();
-    return mixer != nullptr ? state_->Answer(mixer->SetVoicePaused(voice, paused)) : state_->Stopped();
+    return state_->core.Running() ? state_->Answer(state_->core.SetPaused(voice, paused)) : state_->Stopped();
 }
 
 Result System::SetVolume(const VoiceId voice, const float volume)
@@ -236,6 +242,11 @@ bool System::IsPlaying(const VoiceId voice) const noexcept
 {
     const AudioMixer* const mixer = state_->core.Mixer();
     return mixer != nullptr && mixer->IsVoiceLive(voice);
+}
+
+Readiness System::VoiceReadiness(const VoiceId voice)
+{
+    return state_->core.VoiceReadiness(voice);
 }
 
 std::uint32_t System::LiveVoices() const noexcept
@@ -286,5 +297,31 @@ Result System::ClearBusFadePoints(const BusId bus, const std::uint64_t beginCloc
 {
     AudioMixer* const mixer = state_->core.Mixer();
     return mixer != nullptr ? state_->Answer(mixer->ClearBusFadePoints(bus, beginClock, endClock)) : state_->Stopped();
+}
+
+Made<EffectId> System::AddEffect(const BusId bus, const EffectKind kind)
+{
+    AudioMixer* const mixer = state_->core.Mixer();
+    if (mixer == nullptr)
+        return state_->Answer(std::variant<EffectId, std::string>(std::string(SystemStoppedMessage)));
+    return state_->Answer(mixer->AddEffect(bus, kind));
+}
+
+void System::RemoveEffect(const EffectId effect)
+{
+    if (AudioMixer* const mixer = state_->core.Mixer())
+        mixer->RemoveEffect(effect);
+}
+
+Result System::SetEffectBypassed(const EffectId effect, const bool bypassed)
+{
+    AudioMixer* const mixer = state_->core.Mixer();
+    return mixer != nullptr ? state_->Answer(mixer->SetEffectBypassed(effect, bypassed)) : state_->Stopped();
+}
+
+Result System::SetEffectParameter(const EffectId effect, const EffectParameter parameter, const float value)
+{
+    AudioMixer* const mixer = state_->core.Mixer();
+    return mixer != nullptr ? state_->Answer(mixer->SetEffectParameter(effect, parameter, value)) : state_->Stopped();
 }
 } // namespace PhantomAudio

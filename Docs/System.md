@@ -1,6 +1,6 @@
 # System
 
-프로그램이 쓰는 전부다. 공개 헤더 `include/PhantomAudio.h`의 `System`이 출력·믹서·sound·voice·bus를 소유하고, 밖에는 값과 id만 나간다.
+프로그램이 쓰는 전부다. 공개 헤더 `include/PhantomAudio.h`의 `System`이 출력·믹서·sound·voice·bus·효과를 소유하고, 밖에는 값과 id만 나간다.
 안쪽(`Source/System`)의 `SystemCore`가 일을 하고 `System`(`Source/Api`)은 표준 라이브러리 타입을 평범한 값으로 바꾸는 얇은 층이다.
 섞는 일은 [믹서](Mixer.md), 장치로 내는 일은 [출력](Output.md)에 있다. 결정은 [AUD-06](Decisions.md)이다.
 
@@ -9,7 +9,7 @@
 | 무엇 | 넘어가는 모양 |
 | --- | --- |
 | 실패 | `Result{failure}`, `Made<Id>{id, failure}`. `failure`가 null이면 성공이고, 글은 같은 `System`의 다음 호출까지 산다 |
-| sound·voice·bus | `SoundId`·`VoiceId`·`BusId`(slot과 generation). 대상이 사라진 id는 아무것도 가리키지 않는다. 기본값 `BusId`는 master bus다 |
+| sound·voice·bus·효과 | `SoundId`·`VoiceId`·`BusId`·`EffectId`(slot과 generation). 대상이 사라진 id는 아무것도 가리키지 않는다. 기본값 `BusId`는 master bus다 |
 | 장치 이름 | `DeviceInfo::name`(UTF-8). 다음 `Update`나 출력을 바꾸는 호출까지 산다 |
 | 없을 수 있는 값 | `NoDevice`(-1), `DeviceRate`(0), `NoClock` |
 | 블록마다 알림 | `BlockObserver` 함수 포인터. 출력 스레드에서 불리므로 lock·할당·대기를 하지 않는다 |
@@ -42,6 +42,32 @@
 | 프레임이 0이거나 포인터가 null | 재생할 것이 없다 |
 | 채널이 0이거나 32보다 많음 | 믹서의 한도(`IMixerSource::MaxChannels`) |
 | sample rate가 0 | 리샘플할 수 없다 |
+
+## 조각으로 받는 sound
+
+긴 곡을 통째로 메모리에 두지 않으려고, `CreateStream(PcmStream)`은 프로그램이 조각조각 주는 sample을 재생한다.
+
+```text
+프로그램의 prepare·read(lock을 써도 됨) → PcmSupply(채움 스레드, stream마다 하나) → PcmWindow(약 2초, lock 없음) → 믹서 스레드
+```
+
+| 함수 | 부르는 때 | 하는 일 |
+| --- | --- | --- |
+| `prepare(frame)` | 채움 스레드가 약 10 ms마다, 시작·이동 때는 바로 | 지금 재생하는 자리나 다음에 시작할 자리를 알린다. 거기서 시작할 만큼 있으면 `Ready`, 아니면 `Waiting`, 더 줄 수 없으면 `Failed` |
+| `read(frame, …)` | 창에 빈 곳이 있을 때 | 지금 있는 만큼 복사하고 그 수를 돌려준다. `prepare`의 자리보다 앞뒤를 묻는다 |
+| `release` | `ReleaseSound`나 `Shutdown` 안에서 한 번 | 앞의 둘이 더는 불리지 않는다. 줄여 끝내는 소리는 창에 남은 것으로 낸다 |
+
+- 한 stream의 voice는 하나다. 믹서가 새 `Play`를 받은 뒤에 앞의 voice를 끝낸다. `Restart`는 voice 자리를 그대로 쓴다.
+- 거절된 `Play`·`Restart`(곡 밖의 자리, 잘못된 값, 가득 찬 명령 큐, voice 한도)는 아무것도 바꾸지 않는다. 재생 중이거나 자리를 기다리는
+  voice가 그대로 간다. 모든 시작을 일시정지로 믹서에 넣고, 믹서가 받은 뒤에만 창을 옮기기 때문이다.
+- 프로그램의 함수는 stream 밖의 frame으로 불리지 않는다.
+- `Play`와 `Restart`는 그 자리의 첫 조각들(약 0.3초)이 창에 담길 때까지 소리 없이 기다린다. 그동안 `VoiceReadiness`가 `Waiting`이고,
+  음량·pitch·시작 clock·일시정지는 바꿀 수 있다. 준비된 것은 `Update`가 보고 시작시킨다. 방금 만든 stream을 처음부터 재생하면 대개 바로 시작한다.
+- 믹서 스레드는 프로그램을 기다리지 않는다. 제때 오지 않은 sample은 무음이고 위치는 계속 간다. 무음이 이어진 구간 수를 sound를 놓을 때 기록에 남긴다.
+- 건너뛴 프레임이 창 안이면 무음 없이 이어진다. 창 밖이면 채움 스레드가 다음에 볼 때까지 무음이고, 프로그램이 그 자리를 이미 갖고 있으면 수십 ms다.
+- `Failed`인 stream의 voice는 창에 남은 것 뒤로 무음으로 가다 곡의 끝에서 끝나고, `VoiceReadiness`가 `Failed`다. 자리를 기다리던 시작도 풀려서
+  그 자리부터 똑같이 간다. 기다리는 채로 남지 않는다.
+- `Offline`은 실시간보다 빨리 섞으므로, `Update`가 블록을 섞기 전에 창이 0.5초 앞까지 찰 때까지 기다린다.
 
 ## 출력과 장치
 
@@ -78,8 +104,8 @@
 | 무엇 | 규칙 |
 | --- | --- |
 | voice가 살아 있을 때 | 새 stream에 믹서의 rate를 요청한다. voice와 시계가 그대로 이어지고, 장치의 rate가 다르면 출력이 변환한다 |
-| voice가 없을 때 | 프로그램이 요청한 rate(없으면 장치의 rate)로 연다. rate가 바뀌면 믹서가 처음부터 시작한다(시계 0) |
-| `SetSampleRate` | 늘 믹서를 처음부터 시작한다. 무엇이 시계에 기대는지는 프로그램만 알므로, 부를 때를 프로그램이 정한다 |
+| voice가 없을 때 | 프로그램이 요청한 rate(없으면 장치의 rate)로 연다. rate가 바뀌면 믹서가 처음부터 시작한다(시계 0, fade point가 사라짐. sound·bus·효과는 그대로) |
+| `SetSampleRate` | voice가 살아 있어도 믹서를 처음부터 시작한다(믹서가 이미 그 rate면 stream만 다시 열고 시계는 이어진다). 무엇이 시계에 기대는지는 프로그램만 알므로, 부를 때를 프로그램이 정한다 |
 | 요청과 다른 rate로 열린 출력 | 쓰지 않고 이유를 돌려준다. 쓰던 출력이 그대로 남는다 |
 
 - 작은 버퍼로 재생하다 rate가 다른 장치로 옮기면 Windows가 변환하고 기본 버퍼가 된다(지연이 늘어난다). `System`은 작은 버퍼로
