@@ -36,7 +36,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/Verify/VerifyAudio.p
 | 단계 | 내용 |
 | --- | --- |
 | 빌드 | Debug·Release·QA를 Code Analysis와 함께 다시 빌드(`-Target Build`면 증분). 오류·경고 줄이 하나라도 있으면 실패 |
-| 공개 헤더, 묶음 | `CheckPublicHeader.ps1`, 구성마다 lib와 pdb |
+| 공개 헤더, 묶음 | `CheckPublicHeader.ps1`, 구성마다 lib |
 | CPU 시험 | 세 구성 |
 | 장치 시험 | 세 구성, 시험마다 별도 프로세스 |
 | 스타일 | `check_style.py --self-test`, `check_style.py` |

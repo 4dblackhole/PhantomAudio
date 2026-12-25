@@ -34,8 +34,9 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <AdditionalIncludeDirectories>$(ProjectDir);$(PhantomAudioRoot)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <!-- The symbols lie beside the library, where the linker looks for them. -->
-      <ProgramDataBaseFileName>$(OutDir)$(TargetName).pdb</ProgramDataBaseFileName>
+      <!-- /Z7: the debug information is inside the library, so the package is one file and a library that takes this one in
+           (PhantomCore.lib) keeps it. -->
+      <DebugInformationFormat>OldStyle</DebugInformationFormat>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -77,6 +78,6 @@
   <!-- The package: all that a program which uses the library looks at. -->
   <Target Name="MakePackage" AfterTargets="Build">
     <Copy SourceFiles="$(PhantomAudioRoot)include\PhantomAudio.h" DestinationFolder="$(PhantomAudioPackageDir)include\" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(OutDir)$(TargetName).lib;$(OutDir)$(TargetName).pdb" DestinationFolder="$(PackageLibDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(OutDir)$(TargetName).lib" DestinationFolder="$(PackageLibDir)" SkipUnchangedFiles="true" />
   </Target>
 </Project>
