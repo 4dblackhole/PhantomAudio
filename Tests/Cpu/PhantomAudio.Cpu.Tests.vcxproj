@@ -44,6 +44,11 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="CpuTestsMain.cpp" />
+    <ClCompile Include="AudioMixerTests.cpp" />
+    <ClInclude Include="AudioMixerTests.h" />
+    <ClInclude Include="MixerTestSupport.h" />
+    <ClCompile Include="TestAllocations.cpp" />
+    <ClInclude Include="TestAllocations.h" />
     <ClCompile Include="ContractFailureTests.cpp" />
     <ClCompile Include="PublicHeaderTests.cpp" />
     <ClCompile Include="SupportTests.cpp" />
