@@ -8,6 +8,7 @@
 #include <array>
 
 int TestContractFailure();
+int TestEffects();
 int TestPublicHeader();
 int TestStreams();
 int TestSupport();
@@ -23,6 +24,7 @@ int main(const int argc, const char* const* const argv)
     constexpr std::array Tests{
         NamedTest{"contract-failure", &TestContractFailure},
         NamedTest{"device-sample-writer", &TestDeviceSampleWriter},
+        NamedTest{"effects", &TestEffects},
         NamedTest{"mixer", &TestAudioMixer},
         NamedTest{"mixer-stress", &TestAudioMixerStress},
         NamedTest{"outputs", &TestAudioOutputs},
