@@ -33,7 +33,7 @@ package/
 | 폴더 | 내용 |
 | --- | --- |
 | `include` | 공개 헤더 `PhantomAudio.h` 하나 |
-| `Source` | 라이브러리. `Mixer`는 섞기, `Output`은 소리를 내는 쪽(WASAPI 공유, 장치 없는 출력, stream 잇기), `System`은 그것들을 소유하고 장치를 따라가는 쪽, `Api`는 공개 `System`의 구현, `Support`는 실패 보고와 핸들·COM RAII |
+| `Source` | 라이브러리. `Mixer`는 섞기, `Output`은 소리를 내는 쪽(WASAPI 공유, 장치 없는 출력, stream 잇기), `Stream`은 프로그램이 조각으로 주는 긴 sound, `System`은 그것들을 소유하고 장치를 따라가는 쪽, `Api`는 공개 `System`의 구현, `Support`는 실패 보고와 핸들·COM RAII |
 | `Tests/Cpu`, `Tests/Device` | 장치 없이 도는 시험, 소리 장치가 필요한 시험 |
 | `Props` | 프로젝트가 함께 쓰는 빌드 설정 |
 | `Scripts/Verify` | 검증 스크립트([Testing](Docs/Testing.md)) |
