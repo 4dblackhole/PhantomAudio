@@ -3,6 +3,7 @@
   <ItemGroup>
     <Filter Include="Api" />
     <Filter Include="Mixer" />
+    <Filter Include="Mixer\Effects" />
     <Filter Include="Output" />
     <Filter Include="Output\Wasapi" />
     <Filter Include="Stream" />
@@ -13,9 +14,18 @@
     <ClInclude Include="Mixer\AudioMixer.h"><Filter>Mixer</Filter></ClInclude>
     <ClCompile Include="Mixer\AudioMixer.cpp"><Filter>Mixer</Filter></ClCompile>
     <ClInclude Include="Mixer\FixedStorage.h"><Filter>Mixer</Filter></ClInclude>
+    <ClInclude Include="Mixer\GainRamp.h"><Filter>Mixer</Filter></ClInclude>
     <ClInclude Include="Mixer\MixerResampler.h"><Filter>Mixer</Filter></ClInclude>
     <ClCompile Include="Mixer\MixerResampler.cpp"><Filter>Mixer</Filter></ClCompile>
     <ClInclude Include="Mixer\SpscQueue.h"><Filter>Mixer</Filter></ClInclude>
+    <ClInclude Include="Mixer\Effects\CutoffEffects.h"><Filter>Mixer\Effects</Filter></ClInclude>
+    <ClCompile Include="Mixer\Effects\CutoffEffects.cpp"><Filter>Mixer\Effects</Filter></ClCompile>
+    <ClInclude Include="Mixer\Effects\EffectChains.h"><Filter>Mixer\Effects</Filter></ClInclude>
+    <ClCompile Include="Mixer\Effects\EffectChains.cpp"><Filter>Mixer\Effects</Filter></ClCompile>
+    <ClInclude Include="Mixer\Effects\MixerEffect.h"><Filter>Mixer\Effects</Filter></ClInclude>
+    <ClCompile Include="Mixer\Effects\MixerEffect.cpp"><Filter>Mixer\Effects</Filter></ClCompile>
+    <ClInclude Include="Mixer\Effects\ReverbEffect.h"><Filter>Mixer\Effects</Filter></ClInclude>
+    <ClCompile Include="Mixer\Effects\ReverbEffect.cpp"><Filter>Mixer\Effects</Filter></ClCompile>
     <ClInclude Include="Output\AudioOutput.h"><Filter>Output</Filter></ClInclude>
     <ClInclude Include="Output\AudioOutputPacer.h"><Filter>Output</Filter></ClInclude>
     <ClInclude Include="Output\AudioStreamHandover.h"><Filter>Output</Filter></ClInclude>

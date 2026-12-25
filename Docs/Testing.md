@@ -15,6 +15,7 @@
 | --- | --- |
 | Cpu `contract-failure` | 자식 프로세스가 전제를 어기면 무엇·어디·함수가 담긴 보고 뒤에 종료 코드 3, 정한 함수가 보고를 받음, 긴 보고는 잘림 |
 | Cpu `device-sample-writer` | WASAPI 출력의 장치 소리 형식: 1·2·4·6채널, float·16·24·32비트, 반올림·넘침·NaN |
+| Cpu `effects` | bus 효과를 믹서를 거쳐: 필터의 주파수별 크기(3개 rate), 잔향의 첫 반사·크기·길이·좌우, cutoff를 튀게 바꾸고 달고 떼고 bypass해도 클릭 없음, bypass와 뗀 뒤가 원본과 같은 샘플, 앞의 잔향을 잊음, 다른 bus에 번지지 않음, 한도·큐가 찼을 때, bus와 함께 끝남, rate가 바뀐 뒤, NaN 뒤 회복, 아무 순서로 2만 번, 두 스레드로 1초. 효과의 계산 시간을 출력 |
 | Cpu `mixer` | 믹서가 섞는 것을 샘플 단위로: clock으로 시작·끝, ramp, 일시정지, bus, fade point, pitch와 리샘플, 건너뛴 장치 시간. 한도(voice·bus·명령·fade point)를 넘으면 거절. 렌더링이 heap을 쓰지 않고, Client 스레드가 어디서 멈춰 있어도 기다리지 않음 |
 | Cpu `mixer-stress` | voice를 모두 쓰고, 명령 큐를 채우고, 한 소리를 되도록 빨리 다시 시작. 블록 하나에 걸린 시간을 출력 |
 | Cpu `outputs` | 장치 없는 출력: `AudioOutputPacer`, stream이 바뀌어도 같은 들리는 시각(`AudioStreamHandover`: 늦으면 건너뜀, 이르면 기다림, 첫 블록의 건너뜀과 상쇄, 어림한 지연을 0.25초 뒤 다시 맞춤, 작은 어긋남이 쌓이지 않음. 재생 중 옮겨 감: 이르게·늦게, 측정된 모양으로 12번 되풀이해도 제자리, 한 블록만 튄 것은 무시, 느린 어긋남(13·500 ppm)은 따라가고 맞추지 않음, 고르지 않은 장치는 그대로 두되 실제로 옮겨 가면 맞춤, 1초에 두 번 오가는 장치는 4번 뒤 그대로 둠), Offline, NoSound, 출력 스레드가 믹서를 부름 |
@@ -22,7 +23,7 @@
 | Cpu `public-header` | 공개 헤더가 혼자 컴파일되고 `Windows.h`를 끌어오지 않음, lib와 링크됨 |
 | Cpu `shared-buffer-timeline` | WASAPI 공유 버퍼의 빈 길이와 지연: 가짜 오디오 엔진 6가지에서 멈춤 2,000번씩(대기·`Render`·쓰기 직전)이 실제 무음과 같음, 재생 중 주기 바뀜 |
 | Cpu `streams` | 공개 헤더만으로, 흉내 낸 디코더로: 가장 빨리 섞어도 모든 sample이 원본과 같음, 2배속, 아무 자리로 다시 시작 300번, 기다리는 동안 바꾼 값, 두 번째 voice, 거절된 `Play`·`Restart`(이유 8가지, 재생 중·기다리는 중)가 아무것도 바꾸지 않음, 곡 밖의 frame을 묻지 않음, 실패(기다리는 중 포함), 여러 상태에서 놓기 200번(`release` 한 번, 부른 스레드에서), 실시간으로 자리 옮기기와 디코더가 멈출 때 |
-| Cpu `system` | 공개 헤더만으로 Offline에서: stream 정보, clock과 `ClockEpoch`, 메모리 PCM의 재생·시작 clock·다시 시작·끝, `release`가 마지막 voice 뒤 한 번, 거절(잘못된 PCM, voice 한도, 놓은 sound, 멈춘 System), bus의 mute·volume, 블록 길이를 바꿔도 이어지는 clock, rate가 바뀔 때만 0으로 돌아가는 clock(voice는 끝나고 sound와 bus는 남음), 블록을 섞는 길(`Update`, 변경 명령 포함)이 힙에 아무것도 요청하지 않음 |
+| Cpu `system` | 공개 헤더만으로 Offline에서: stream 정보, clock과 `ClockEpoch`, 메모리 PCM의 재생·시작 clock·다시 시작·끝, `release`가 마지막 voice 뒤 한 번, 거절(잘못된 PCM, voice 한도, 놓은 sound, 멈춘 System), bus의 mute·volume, 효과 달기·bypass·떼기, 블록 길이를 바꿔도 이어지는 clock, rate가 바뀔 때만 0으로 돌아가는 clock(voice는 끝나고 sound와 bus는 남음), 블록을 섞는 길(`Update`, 변경 명령 포함)이 힙에 아무것도 요청하지 않음 |
 | Cpu `support` | 핸들의 이동과 닫힘, 2만 번 뒤 남은 핸들 없음, COM apartment의 짝 |
 | Device `default-device` | COM과 기본 재생 장치가 있음. 소리는 나지 않음 |
 | Device `system` | 공개 헤더만으로 기본 장치에서(소리 없음): `Automatic`이 WASAPI로 열림, 장치 목록과 이름, clock과 지연, 기록의 `playing on` 줄 |

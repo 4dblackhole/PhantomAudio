@@ -7,6 +7,7 @@
 // through a queue of fixed size. The output's thread calls Render, which takes the commands at the start of the block
 // and mixes: it never locks, allocates or waits. Everything Render will ever need is allocated by the constructor.
 
+#include "Mixer/GainRamp.h"
 #include "Output/AudioOutput.h"
 #include "PhantomAudio.h"
 
@@ -68,9 +69,6 @@ struct AudioMixerCounters
     std::uint64_t missingSourceFrames{};
 };
 
-// Frames a volume change, a pause, a resume, a stop and a mute take, so none of them clicks; a bus fade point asked
-// for with a ramp arrives over the same length.
-inline constexpr std::uint32_t MixerRampFrames = 64;
 // Frames the whole mix takes to come back after skipped frames.
 inline constexpr std::uint32_t MixerSkipFadeFrames = 256;
 
@@ -87,13 +85,13 @@ public:
 
     // The rate of the blocks to come: the stream's rate, which is the mixer's rate. Call it while no output renders
     // (before IAudioOutput::Start, or after Stop). The clock starts at 0 again, every voice ends and every fade point
-    // goes; buses stay as they are set.
+    // goes; buses and effects stay as they are set, and the effects forget what they heard.
     void Configure(int sampleRate);
     [[nodiscard]] int SampleRate() const noexcept;
 
     // Each change below takes effect at the start of the next block. A change that does not fit in the command queue
-    // is refused with that reason and nothing changes; stopping a voice and destroying a bus are never refused for
-    // that (Collect sends them later).
+    // is refused with that reason and nothing changes; stopping a voice, destroying a bus and removing an effect are
+    // never refused for that (Collect sends them later).
     //
     // When that block comes with skipped frames (AudioOutputBlock::skippedFrames), a change that names a clock is
     // still by its clock: a voice whose start clock lies in the skipped frames is as far in as the clock says. A
@@ -126,7 +124,7 @@ public:
 
     // A bus under `parent`; the reason instead when every bus is in use or the parent is gone.
     [[nodiscard]] std::variant<BusId, std::string> CreateBus(BusId parent);
-    // Its voices and child buses go on under the master bus.
+    // Its voices and child buses go on under the master bus; its effects end with it.
     void DestroyBus(BusId bus);
     [[nodiscard]] std::optional<std::string> SetBusVolume(BusId bus, float volume);
     // Multiplies the pitch of every voice in the bus and in the buses under it.
@@ -143,9 +141,23 @@ public:
         BusId bus, std::uint64_t beginClock, std::uint64_t endClock);
     [[nodiscard]] bool IsBusLive(BusId bus) const noexcept;
 
-    // Takes what the mixer's thread reported since the last call (voices that ended, buses that went) and sends the
-    // stops that did not fit before. Call it once per update; StartVoice and CreateBus call it when they find no
-    // free slot.
+    // An effect on all the bus plays, after its volume, mute and fade points and behind the effects it has already.
+    // It starts with its parameter at the value where nothing is heard of it. The reason instead when every effect is
+    // in use, the bus is gone or there is no such kind.
+    [[nodiscard]] std::variant<EffectId, std::string> AddEffect(BusId bus, EffectKind kind);
+    // The sound goes back to what it is without the effect over MixerRampFrames.
+    void RemoveEffect(EffectId effect);
+    // Out of the sound, or back into it with nothing left of what it heard before, over MixerRampFrames.
+    [[nodiscard]] std::optional<std::string> SetEffectBypassed(EffectId effect, bool bypassed);
+    // Over MixerRampFrames; at once while nothing of the effect is heard. A value outside the parameter's range is
+    // taken as the nearest end of it.
+    [[nodiscard]] std::optional<std::string> SetEffectParameter(EffectId effect, EffectParameter parameter, float value);
+    // Added, not removed, and its bus is there.
+    [[nodiscard]] bool IsEffectLive(EffectId effect) const noexcept;
+
+    // Takes what the mixer's thread reported since the last call (voices that ended, buses and effects that went) and
+    // sends the stops that did not fit before. Call it once per update; StartVoice, CreateBus and AddEffect call it
+    // when they find no free slot.
     void Collect();
 
     // ---- Any thread ----

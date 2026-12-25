@@ -298,4 +298,30 @@ Result System::ClearBusFadePoints(const BusId bus, const std::uint64_t beginCloc
     AudioMixer* const mixer = state_->core.Mixer();
     return mixer != nullptr ? state_->Answer(mixer->ClearBusFadePoints(bus, beginClock, endClock)) : state_->Stopped();
 }
+
+Made<EffectId> System::AddEffect(const BusId bus, const EffectKind kind)
+{
+    AudioMixer* const mixer = state_->core.Mixer();
+    if (mixer == nullptr)
+        return state_->Answer(std::variant<EffectId, std::string>(std::string(SystemStoppedMessage)));
+    return state_->Answer(mixer->AddEffect(bus, kind));
+}
+
+void System::RemoveEffect(const EffectId effect)
+{
+    if (AudioMixer* const mixer = state_->core.Mixer())
+        mixer->RemoveEffect(effect);
+}
+
+Result System::SetEffectBypassed(const EffectId effect, const bool bypassed)
+{
+    AudioMixer* const mixer = state_->core.Mixer();
+    return mixer != nullptr ? state_->Answer(mixer->SetEffectBypassed(effect, bypassed)) : state_->Stopped();
+}
+
+Result System::SetEffectParameter(const EffectId effect, const EffectParameter parameter, const float value)
+{
+    AudioMixer* const mixer = state_->core.Mixer();
+    return mixer != nullptr ? state_->Answer(mixer->SetEffectParameter(effect, parameter, value)) : state_->Stopped();
+}
 } // namespace PhantomAudio
