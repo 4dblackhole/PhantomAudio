@@ -740,7 +740,8 @@ namespace
     };
 
     // The real WASAPI output, with every block noted: where the block says the timeline is heard, in frames of system
-    // time less the clock. Taken at the block's end, where the clock was read.
+    // time less the clock. Taken at the block's end, where the clock was read, with the latency the core tells (the
+    // device's and what a stream that is read at a pace is read ahead).
     struct Listened
     {
         SystemCore* core{}; // style-allow(raw-pointer-member): the test's, set before the output starts
@@ -791,7 +792,7 @@ namespace
                 return;
             const std::int64_t ticks = block.performanceCounterTicks;
             const std::int64_t heard = ticks / listened_.ticksPerSecond * rate_ + ticks % listened_.ticksPerSecond * rate_ / listened_.ticksPerSecond +
-                                       block.latencyFrames + block.frames;
+                                       listened_.core->OutputLatencyFrames() + block.frames;
             listened_.lines[count] = heard - static_cast<std::int64_t>(listened_.core->Clock());
             listened_.count.store(count + 1, std::memory_order_release);
         }

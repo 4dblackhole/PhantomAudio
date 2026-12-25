@@ -86,6 +86,10 @@ struct AudioOutputStream
     // The stream asks for blocks at the pace of a clock, a device's or the system's. False when it is mixed only as
     // fast as Update is called (Offline): no time passes between its blocks and another stream's.
     bool realTime{true};
+    // The clock that paces the stream is a device's own, which is not the system's: the two part over a long stream,
+    // by a few parts in a million. Whoever keeps a timeline on such a stream matches its pace to the system clock
+    // (AudioStreamHandover). False for a stream the system clock paces (NoSound) and for one that follows none.
+    bool ownClock{};
 };
 
 // What an output noticed since the last Update.

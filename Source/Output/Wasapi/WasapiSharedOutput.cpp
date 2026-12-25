@@ -38,7 +38,9 @@ std::variant<AudioOutputStream, std::string> WasapiSharedOutput::Open(const Audi
     return AudioOutputStream{.sampleRate = state_->stream->SampleRate(),
                              .blockFrames = state_->stream->BlockFrames(),
                              .bufferFrames = state_->stream->BufferFrames(),
-                             .deviceIndex = index};
+                             .deviceIndex = index,
+                             .realTime = true,
+                             .ownClock = true};
 }
 
 std::optional<std::string> WasapiSharedOutput::Start(IAudioOutputSource& source)

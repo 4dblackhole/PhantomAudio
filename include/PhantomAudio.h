@@ -138,7 +138,8 @@ struct BlockInfo
     std::uint32_t channels{};
     // QueryPerformanceCounter when the output asked for the block.
     std::int64_t performanceCounterTicks{};
-    // The clock after the block.
+    // The clock after the block. On a device's stream the clock keeps the system clock's pace, not the device's:
+    // now and then it moves by a frame more or less than `frames`.
     std::uint64_t clock{};
     // Whether the clock moved in this block. It does not while the timeline waits for a stream that is early.
     bool clockMoved{};
@@ -304,7 +305,8 @@ public:
 
     // -- Clock
     [[nodiscard]] std::uint64_t Clock() const noexcept;
-    // Frames from a block being mixed to its being heard, as the device said of the newest block.
+    // Frames from a block being mixed to its being heard, as the device said of the newest block (with the few
+    // frames a device's stream is read ahead to keep the system clock's pace).
     [[nodiscard]] std::uint32_t OutputLatencyFrames() const noexcept;
     // Goes up whenever the clock's relation to the system clock began anew: a stream started, or the clock stood
     // still to wait. Whoever estimates the clock between blocks from BlockObserver's history forgets it then.

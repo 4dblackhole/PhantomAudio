@@ -2,6 +2,7 @@
 // Audio feature: one timeline heard at the same time, whatever stream plays it and whatever happens to the stream.
 
 #include "Output/AudioOutput.h"
+#include "Output/ClockPaceLoop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -22,6 +23,9 @@ struct AudioStreamJoin
     std::uint32_t heldFrames{};
     // What this block skips or begins to wait answers a shift within the stream, not a change of stream.
     bool shifted{};
+    // Frames of the clock that one frame of the block is worth: 1 unless the stream plays by a clock of its own,
+    // which is then matched to the system's (ClockPaceLoop). Whoever mixes reads its timeline at this pace.
+    double pace{1.0};
 };
 
 // The frame at clock C of a timeline is heard at one moment of the system clock, and that must not change: whatever
@@ -49,13 +53,25 @@ struct AudioStreamJoin
 // What is not made up for:
 // - A stream found within the tolerance when it was checked from its start stays as it is. What it is off by is
 //   remembered, so the next stream is set on the line and not on this one, and nothing adds up over many streams.
-// - A device's clock is not the system's, and over a long stream they part. The line follows what the blocks say at
-//   up to a millisecond a second, so that slow parting is followed and never made up for in steps.
+// - A stream that plays by the system clock (NoSound) may still part from it slowly, by how its blocks are timed.
+//   The line follows what such a stream's blocks say at up to a millisecond a second; nothing is made up for.
 // - The tolerance is half a millisecond, or three times how much one block's word differs from the next lately
 //   when that is more: a device whose blocks are timed unevenly is not taken to have moved.
 // - A device that keeps moving is left alone: a shift within a stream is made up for only while there were no more
 //   than four of them lately (each counts for about ten seconds, made up for or not). The sound is not cut again
-//   and again; the line follows instead.
+//   and again; the line follows instead, or the pace brings the sound back (below).
+//
+// A device's clock is not the system's, and over a long stream they part: 13 parts in a million are 4 ms in five
+// minutes. On a stream that plays by such a clock (AudioOutputStream::ownClock) the line stays where it is and the
+// timeline's pace is matched instead: every block is told how many frames of the clock one of its frames is worth
+// (AudioStreamJoin::pace, within a thousandth of 1), by how far the stream is heard off the line. So the frame at
+// clock C is heard at the same moment of the system clock however long the stream plays.
+// - While a stream is checked for a shift the pace is held at what was learned of the device's clock: a shift is
+//   made up for at once, by a cut, and not slowly.
+// - A stream that is left alone is brought back to the line by its pace, at up to a millisecond a second.
+// - A device whose clock is further off than the pace may go (a thousandth): the pace stays at its limit and the
+//   line follows the rest from a quarter of a millisecond off, as it does on a stream that is not matched. Until the
+//   loop has learned that, the rest is found as shifts are (a few cuts in the stream's first seconds).
 //
 // Begin and Forget are called while no stream renders; Take on the thread that renders.
 class AudioStreamHandover final
@@ -73,11 +89,15 @@ public:
 
     // A stream is about to start. `realTime` is AudioOutputStream::realTime: a stream that follows no clock neither
     // continues the one before nor is continued by the next.
-    void Begin(const int sampleRate, const std::int64_t ticksPerSecond, const bool realTime) noexcept
+    // `ownClock` is AudioOutputStream::ownClock: the stream's pace is matched to the system clock.
+    void Begin(const int sampleRate, const std::int64_t ticksPerSecond, const bool realTime, const bool ownClock) noexcept
     {
         sampleRate_ = sampleRate;
         ticksPerSecond_ = ticksPerSecond;
         realTime_ = realTime;
+        paced_ = realTime && ownClock;
+        alone_ = false;
+        pace_.Reset();
         hasLine_ = hasLine_ && realTime;
         joins_ = hasLine_;
         adopts_ = realTime && !hasLine_;
@@ -92,15 +112,20 @@ public:
         sinceShiftSeconds_ = 0.0;
     }
 
-    // What the block owes. `clock` is the timeline's clock before the block is mixed.
-    [[nodiscard]] AudioStreamJoin Take(const AudioOutputBlock& block, const std::uint64_t clock) noexcept
+    // What the block owes. `clock` is the timeline's clock before the block is mixed. `behindFrames` is how far the
+    // block's first frame plays behind that clock: frames whoever mixes took from the timeline and has not given yet
+    // (a timeline read at a pace is read ahead), 0 when a block is the frames from its clock on.
+    [[nodiscard]] AudioStreamJoin Take(const AudioOutputBlock& block, const std::uint64_t clock,
+                                       const double behindFrames = 0.0) noexcept
     {
         if (!realTime_ || ticksPerSecond_ <= 0)
-            return AudioStreamJoin{.skippedFrames = block.skippedFrames, .heldFrames = 0, .shifted = false};
+            return AudioStreamJoin{.skippedFrames = block.skippedFrames, .heldFrames = 0, .shifted = false, .pace = 1.0};
+        behind_ = behindFrames;
         std::uint64_t skipped = block.skippedFrames;
         EndWaitBy(skipped);
 
         bool shifted = false;
+        double pace = pace_.Held();
         if (joins_)
         {
             joins_ = false;
@@ -109,13 +134,13 @@ public:
         }
         else if (hold_ == 0)
         {
-            shifted = Observe(block, clock, skipped);
+            shifted = Observe(block, clock, skipped, pace);
         }
 
         const std::uint32_t held = static_cast<std::uint32_t>(std::min<std::uint64_t>(hold_, block.frames));
         hold_ -= held;
         streamFrames_ += block.frames;
-        return AudioStreamJoin{.skippedFrames = skipped, .heldFrames = held, .shifted = shifted};
+        return AudioStreamJoin{.skippedFrames = skipped, .heldFrames = held, .shifted = shifted, .pace = pace};
     }
 
     // A stream is checked by what its blocks say from an eighth of a second after it went off the line...
@@ -152,6 +177,7 @@ private:
     {
         skipped += late > 0 ? static_cast<std::uint64_t>(late) : 0;
         hold_ = late < 0 ? std::min(static_cast<std::uint64_t>(-late), LongestWaitSeconds * static_cast<std::uint64_t>(sampleRate_)) : 0;
+        pace_.Settle();
         // `late` counted on the block's own skipped frames; a wait takes them back first.
         EndWaitBy(skipped);
     }
@@ -168,9 +194,10 @@ private:
         count_ = 0;
     }
 
-    // A block of a stream that is on its way: follows the line, notices that the stream left it, and sets the
-    // stream on it again when the check is due. True when this block makes up for a shift within the stream.
-    [[nodiscard]] bool Observe(const AudioOutputBlock& block, const std::uint64_t clock, std::uint64_t& skipped) noexcept
+    // A block of a stream that is on its way: follows the line or keeps the stream's pace, notices that the stream
+    // left the line, and sets the stream on it again when the check is due. True when this block makes up for a
+    // shift within the stream. `pace` is set when the block's is not what was learned alone.
+    [[nodiscard]] bool Observe(const AudioOutputBlock& block, const std::uint64_t clock, std::uint64_t& skipped, double& pace) noexcept
     {
         const double said = Said(block, clock + skipped);
         const double seconds = static_cast<double>(block.frames) / sampleRate_;
@@ -203,13 +230,33 @@ private:
         }
         if (checking_ && streamFrames_ >= checkAt_)
             return Conclude(std::llround(sum_ / std::max(count_, 1)), tolerance, skipped);
+        if (paced_)
+        {
+            // The line stays; the stream is kept on it. A stream that is checked may have shifted, which a cut
+            // answers, so the pace waits for the check, unless the stream is one that is no longer cut.
+            if (!checking_ || alone_)
+                pace = pace_.Follow((said - line_) / sampleRate_, seconds);
+            // A clock the pace cannot match: the rest is followed, from a quarter of a millisecond off. The stream
+            // stays that far off its line, so a clock that is within the limit after all comes back to the line
+            // and is matched again.
+            if (pace_.AtLimit())
+                FollowLine(said - std::clamp(said - line_, -BeyondFrames(), BeyondFrames()), block.frames);
+            return false;
+        }
         // A stream checked from its start has no say about the line yet.
         if (!checking_ || !fromStart_)
-        {
-            const double step = block.frames * FollowPerFrame;
-            line_ += std::clamp(said - line_, -step, step);
-        }
+            FollowLine(said, block.frames);
         return false;
+    }
+
+    // How far off its line a stream stays whose clock the pace cannot match: half the tolerance.
+    [[nodiscard]] double BeyondFrames() const noexcept { return static_cast<double>(sampleRate_) / (ToleranceDivisor * 2); }
+
+    // The line moves towards where the block says the timeline is heard, by up to a millisecond a second.
+    void FollowLine(const double said, const std::uint32_t frames) noexcept
+    {
+        const double step = frames * FollowPerFrame;
+        line_ += std::clamp(said - line_, -step, step);
     }
 
     // The first stream of a timeline says where the line is: by its latest block while its latency may be a guess,
@@ -249,11 +296,13 @@ private:
                 off_ += late;
             return false;
         }
+        alone_ = alone_ && found;
         if (!found)
             return false;
         recentShifts_ = recentShifts_ * std::exp(-sinceShiftSeconds_ / RecentShiftSeconds) + 1.0;
         sinceShiftSeconds_ = 0.0;
-        if (recentShifts_ > RecentShiftLimit)
+        alone_ = recentShifts_ > RecentShiftLimit;
+        if (alone_)
             return false;
         // What the line followed of the shift meanwhile is taken back.
         line_ = checkedLine_;
@@ -269,12 +318,19 @@ private:
         const std::int64_t seconds = block.performanceCounterTicks / ticksPerSecond_;
         const std::int64_t rest = block.performanceCounterTicks % ticksPerSecond_;
         const std::int64_t heard = seconds * rate + rest * rate / ticksPerSecond_ + block.latencyFrames;
-        return static_cast<double>(heard - static_cast<std::int64_t>(clock) - off_);
+        return static_cast<double>(heard - static_cast<std::int64_t>(clock) - off_) + behind_;
     }
 
     int sampleRate_{};
     std::int64_t ticksPerSecond_{};
     bool realTime_{};
+    // The stream plays by a clock of its own: its pace is matched and the line does not follow it.
+    bool paced_{};
+    ClockPaceLoop pace_;
+    // Frames the block being taken plays behind its clock.
+    double behind_{};
+    // The last check found a shift that was not made up for: the stream is no longer cut.
+    bool alone_{};
     // The line is known: a block of a real-time stream was taken since the timeline last broke.
     bool hasLine_{};
     // The next block is the first of a stream that continues another.

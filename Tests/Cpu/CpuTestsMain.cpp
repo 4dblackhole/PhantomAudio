@@ -1,5 +1,6 @@
 #include "AudioMixerTests.h"
 #include "AudioOutputTests.h"
+#include "ClockPaceTests.h"
 #include "DeviceSampleWriterTests.h"
 #include "PcmWindowTests.h"
 #include "SharedBufferTimelineTests.h"
@@ -22,6 +23,7 @@ int main(const int argc, const char* const* const argv)
     if (argc == 3 && std::string_view(argv[1]) == "--contract-child")
         return RunContractChild(argv[2]);
     constexpr std::array Tests{
+        NamedTest{"clock-pace", &TestClockPace},
         NamedTest{"contract-failure", &TestContractFailure},
         NamedTest{"device-sample-writer", &TestDeviceSampleWriter},
         NamedTest{"effects", &TestEffects},
