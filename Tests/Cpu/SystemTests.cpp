@@ -303,6 +303,36 @@ namespace
         system.TakeRecords(nullptr, nullptr);
     }
 
+    // The clock counts frames at the mixer's rate, so it is 0 again when that rate changes and at no other time.
+    void TheClockStartsOverOnlyWithTheRate(Checks& check)
+    {
+        Heard heard;
+        heard.samples.assign(static_cast<std::size_t>(Block) * 2, 0.0F);
+        const std::vector<float> ramp = Ramp(Block * 64);
+        int released = 0;
+        System system;
+        check(system.Start(OfflineConfig(heard)).failure == nullptr, "Offline starts");
+        const Made<BusId> bus = system.CreateBus(BusId{});
+        const Made<SoundId> sound = system.CreateSound(Of(ramp, released));
+        const Made<VoiceId> voice = system.Play(sound.id, VoiceStart{});
+        check(bus.failure == nullptr && voice.failure == nullptr, "a bus and a voice");
+        system.Update();
+        system.Update();
+
+        check(system.SetSampleRate(Rate).failure == nullptr, "the rate the mixer has already");
+        check(system.Clock() == Block * 2 && system.IsPlaying(voice.id), "leaves the clock and the voices as they are");
+
+        const std::uint64_t epoch = system.ClockEpoch();
+        check(system.SetSampleRate(Rate / 2).failure == nullptr && system.Stream().sampleRate == Rate / 2, "another rate");
+        check(system.Clock() == 0 && system.ClockEpoch() != epoch, "starts the clock at 0, in a new epoch");
+        check(!system.IsPlaying(voice.id) && system.LiveVoices() == 0, "and ends every voice");
+        check(system.SetBusVolume(bus.id, 0.5F).failure == nullptr, "buses stay");
+        const Made<VoiceId> again = system.Play(sound.id, VoiceStart{});
+        check(again.failure == nullptr && released == 0, "and so do sounds");
+        system.Update();
+        check(system.Clock() == Block, "the clock counts the new rate's frames");
+    }
+
     // What every block goes through (the handover, the mixer, the observer) and what Update does around it.
     void ABlockAsksNothingOfTheHeap(Checks& check)
     {
@@ -344,6 +374,7 @@ int TestSystem()
     BusesShapeTheirVoices(check);
     EffectsChangeTheirBus(check);
     AChangeOfStreamKeepsTheClock(check);
+    TheClockStartsOverOnlyWithTheRate(check);
     ABlockAsksNothingOfTheHeap(check);
     return check.Failures();
 }

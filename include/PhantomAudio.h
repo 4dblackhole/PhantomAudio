@@ -119,6 +119,12 @@ struct StreamInfo
 // device or the stream changes: the sound of clock value C is heard at the same time on the system clock whichever
 // stream plays it. To keep that, the clock skips frames when a stream is late and stands still, playing silence, when
 // a stream is early.
+//
+// The clock starts at 0 again only when the mixer's rate changes, for a clock value counts frames at that rate:
+// - SetSampleRate to another rate than the mixer's, also while voices are live;
+// - a stream that opens while no voice is live (SetOutput, SetDevice, SetBlockFrames, a device that came or went) and
+//   whose rate is another one. While a voice is live the new stream is asked for the mixer's rate instead.
+// Every voice ends and every fade point goes with it; sounds, buses and effects stay as they are. ClockEpoch goes up.
 
 // No time given, for a voice's start or end.
 inline constexpr std::uint64_t NoClock = ~std::uint64_t{0};
@@ -290,6 +296,9 @@ public:
     [[nodiscard]] Result SetDevice(int index);
     // DeviceRate when none was asked for.
     [[nodiscard]] int RequestedSampleRate() const noexcept;
+    // Starts the mixer anew at that rate unless it is the mixer's already: the clock is 0 again, every voice ends and
+    // every fade point goes (see "The clock"). What leans on the clock is known to the program alone, so the program
+    // chooses the moment.
     [[nodiscard]] Result SetSampleRate(int sampleRate);
     [[nodiscard]] Result SetBlockFrames(std::uint32_t blockFrames);
 
