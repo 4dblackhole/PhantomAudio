@@ -1,6 +1,6 @@
 # System
 
-프로그램이 쓰는 전부다. 공개 헤더 `include/PhantomAudio.h`의 `System`이 출력·믹서·sound·voice·bus를 소유하고, 밖에는 값과 id만 나간다.
+프로그램이 쓰는 전부다. 공개 헤더 `include/PhantomAudio.h`의 `System`이 출력·믹서·sound·voice·bus·효과를 소유하고, 밖에는 값과 id만 나간다.
 안쪽(`Source/System`)의 `SystemCore`가 일을 하고 `System`(`Source/Api`)은 표준 라이브러리 타입을 평범한 값으로 바꾸는 얇은 층이다.
 섞는 일은 [믹서](Mixer.md), 장치로 내는 일은 [출력](Output.md)에 있다. 결정은 [AUD-06](Decisions.md)이다.
 
@@ -9,7 +9,7 @@
 | 무엇 | 넘어가는 모양 |
 | --- | --- |
 | 실패 | `Result{failure}`, `Made<Id>{id, failure}`. `failure`가 null이면 성공이고, 글은 같은 `System`의 다음 호출까지 산다 |
-| sound·voice·bus | `SoundId`·`VoiceId`·`BusId`(slot과 generation). 대상이 사라진 id는 아무것도 가리키지 않는다. 기본값 `BusId`는 master bus다 |
+| sound·voice·bus·효과 | `SoundId`·`VoiceId`·`BusId`·`EffectId`(slot과 generation). 대상이 사라진 id는 아무것도 가리키지 않는다. 기본값 `BusId`는 master bus다 |
 | 장치 이름 | `DeviceInfo::name`(UTF-8). 다음 `Update`나 출력을 바꾸는 호출까지 산다 |
 | 없을 수 있는 값 | `NoDevice`(-1), `DeviceRate`(0), `NoClock` |
 | 블록마다 알림 | `BlockObserver` 함수 포인터. 출력 스레드에서 불리므로 lock·할당·대기를 하지 않는다 |

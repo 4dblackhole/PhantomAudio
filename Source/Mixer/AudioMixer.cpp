@@ -1,6 +1,9 @@
 #include "Mixer/AudioMixer.h"
 
+#include "Mixer/Effects/EffectChains.h"
+#include "Mixer/Effects/MixerEffect.h"
 #include "Mixer/FixedStorage.h"
+#include "Mixer/GainRamp.h"
 #include "Mixer/MixerResampler.h"
 #include "Mixer/SpscQueue.h"
 
@@ -12,6 +15,8 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include <xmmintrin.h>
 
 namespace PhantomAudio
 {
@@ -32,6 +37,7 @@ namespace
     constexpr const char* QueueFullMessage = "The mixer command queue is full.";
     constexpr const char* VoiceEndedMessage = "The mixer voice has ended.";
     constexpr const char* BusGoneMessage = "The mixer bus is gone.";
+    constexpr const char* EffectGoneMessage = "The mixer effect is gone.";
 
     struct FadePoint
     {
@@ -111,42 +117,13 @@ namespace
     using Command = std::variant<StartVoiceCommand, StopVoiceCommand, PauseVoiceCommand, VoiceVolumeCommand,
                                  VoicePitchCommand, VoiceDelayCommand, CreateBusCommand, DestroyBusCommand,
                                  BusVolumeCommand, BusPitchCommand, BusMuteCommand, BusFadePointCommand,
-                                 BusClearFadeCommand>;
+                                 BusClearFadeCommand, AddEffectCommand, RemoveEffectCommand, BypassEffectCommand,
+                                 EffectValueCommand>;
     static_assert(std::is_trivially_copyable_v<Command>);
 
     struct BusGone
     {
         std::uint32_t slot{};
-    };
-
-    // A gain that reaches its target over MixerRampFrames.
-    struct Ramp
-    {
-        float level{1.0F}, target{1.0F};
-        std::uint32_t remaining{};
-
-        void Aim(const float value, const bool atOnce) noexcept
-        {
-            target = value;
-            remaining = atOnce || level == value ? 0 : MixerRampFrames;
-            if (remaining == 0)
-                level = value;
-        }
-        void Settle() noexcept
-        {
-            level = target;
-            remaining = 0;
-        }
-        // The gain of the next frame.
-        [[nodiscard]] float Next() noexcept
-        {
-            if (remaining == 0)
-                return level;
-            --remaining;
-            // The last step lands on the target itself, not a rounding away from it.
-            level = remaining == 0 ? target : level + (target - level) / static_cast<float>(remaining + 1);
-            return level;
-        }
     };
 
     // The envelope a bus's fade points draw, at a clock: 1 before the first point, the last point's volume after it,
@@ -253,7 +230,7 @@ namespace
         // Whether it has given frames since its start: only then do pause, resume and stop ramp.
         bool sounded{};
         std::optional<std::uint64_t> startClock, endClock;
-        Ramp gain;
+        GainRamp gain;
         // The place a pause found a sounding voice at. A resume goes on from there: the frames given while the pause
         // faded out come again, so a pause costs the voice no time.
         std::optional<std::uint64_t> pausedFrame;
@@ -287,7 +264,7 @@ namespace
         std::uint32_t parent{}, depth{};
         float volume{1.0F}, pitch{1.0F};
         bool muted{};
-        Ramp gain;
+        GainRamp gain;
         // This bus's pitch times that of every bus above it.
         float chainPitch{1.0F};
         FadeList fades;
@@ -298,7 +275,7 @@ namespace
         }
     };
 
-    // The program's thread's own record of a voice slot and a bus slot.
+    // The program's thread's own record of a voice slot, a bus slot and an effect slot.
     struct ClientVoice
     {
         std::uint32_t generation{};
@@ -315,6 +292,32 @@ namespace
         bool muted{};
         // The points sent and not yet passed, to know the envelope and how many the bus holds.
         FadeList fades;
+    };
+    struct ClientEffect
+    {
+        std::uint32_t generation{};
+        // False once it was removed or its bus destroyed; `effect` stays until the mixer's thread is through with it.
+        bool live{};
+        std::uint32_t bus{};
+        std::unique_ptr<IMixerEffect> effect;
+        EffectParameter parameter{};
+        float lowest{}, highest{}, value{};
+        bool bypassed{};
+    };
+
+    // While it lives, this thread takes numbers too small for a normal float as 0. The end of a filter's or a
+    // reverb's tail is made of them, and the processor is many times slower with them.
+    class TinyNumbersAreZero final
+    {
+    public:
+        TinyNumbersAreZero() noexcept : before_(_mm_getcsr()) { _mm_setcsr(before_ | FlushToZero | DenormalsAreZero); }
+        ~TinyNumbersAreZero() { _mm_setcsr(before_); }
+        TinyNumbersAreZero(const TinyNumbersAreZero&) = delete;
+        TinyNumbersAreZero& operator=(const TinyNumbersAreZero&) = delete;
+
+    private:
+        static constexpr unsigned int FlushToZero = 0x8000, DenormalsAreZero = 0x0040;
+        unsigned int before_;
     };
 
     [[nodiscard]] bool IsUsableGain(const float value) noexcept
@@ -341,6 +344,11 @@ struct AudioMixer::State
     [[nodiscard]] std::optional<std::uint32_t> TakeBusSlot();
     [[nodiscard]] bool IsVoiceLive(VoiceId voice) const noexcept;
     [[nodiscard]] bool IsBusLive(BusId bus) const noexcept;
+    [[nodiscard]] std::optional<std::uint32_t> TakeEffectSlot();
+    [[nodiscard]] bool IsEffectLive(EffectId effect) const noexcept;
+    void FreeEffect(std::uint32_t slot) noexcept;
+    void ForgetEffect(std::uint32_t slot) noexcept;
+    void ResetEffects(int rate);
     [[nodiscard]] std::optional<std::string> RefuseStart(const MixerVoiceStart& start) const;
     [[nodiscard]] StartVoiceCommand MakeStart(const MixerVoiceStart& start, VoiceId voice) const noexcept;
     void Reset(int rate);
@@ -360,6 +368,10 @@ struct AudioMixer::State
     void Apply(const BusMuteCommand& command) noexcept;
     void Apply(const BusFadePointCommand& command) noexcept;
     void Apply(const BusClearFadeCommand& command) noexcept;
+    void Apply(const AddEffectCommand& command) noexcept { effects.Add(command); }
+    void Apply(const RemoveEffectCommand& command) noexcept { effects.Remove(command); }
+    void Apply(const BypassEffectCommand& command) noexcept { effects.SetBypassed(command); }
+    void Apply(const EffectValueCommand& command) noexcept { effects.SetValue(command); }
     // The voice a command names, while it still plays.
     [[nodiscard]] RenderVoice* Find(std::uint32_t slot, std::uint32_t generation) noexcept;
     void OrderBuses() noexcept;
@@ -373,7 +385,8 @@ struct AudioMixer::State
     [[nodiscard]] std::uint32_t ReadResampled(RenderVoice& voice, double step, std::uint32_t frames) noexcept;
     [[nodiscard]] const float* Window(RenderVoice& voice, std::int64_t first, std::size_t frames) noexcept;
     [[nodiscard]] double StepOf(const RenderVoice& voice) const noexcept;
-    void MixBus(RenderBus& bus, const float* from, float* into, std::uint32_t frames) noexcept;
+    void MixBus(std::uint32_t slot, float* into, std::uint32_t frames) noexcept;
+    void AddShaped(RenderBus& bus, const float* from, float* into, std::uint32_t frames) noexcept;
     [[nodiscard]] float* Buffer(std::uint32_t bus) noexcept;
 
     const Limits limits;
@@ -399,7 +412,11 @@ struct AudioMixer::State
     // Slot 0 is the master bus.
     std::vector<ClientBus> clientBuses;
     std::vector<std::uint32_t> freeBuses;
-    // Stops and bus removals that found the queue full; the next Collect or Send sends them.
+    std::vector<ClientEffect> clientEffects;
+    std::vector<std::uint32_t> freeEffects;
+    // The slots of the live effects, in the order they were added.
+    std::vector<std::uint32_t> effectOrder;
+    // Stops and removals that found the queue full; the next Collect or Send sends them.
     std::vector<Command> deferred;
 
     // ---- Mixer thread ----
@@ -411,6 +428,9 @@ struct AudioMixer::State
     FixedList<std::uint32_t> busOrder;
     // ChunkFrames stereo frames per bus slot.
     FixedArray<float> busBuffers;
+    EffectChains effects;
+    // A bus with effects as its volume left it: ChunkFrames stereo frames.
+    FixedArray<float> effectFrames;
     // What a source's frames are read into, the frames a voice gives before they are folded, and after.
     FixedArray<float> scratch, voiceFrames, voiceStereo;
     MixerResampleKernel kernel;
@@ -426,16 +446,21 @@ AudioMixer::State::State(const Limits& given)
       endedGenerations(given.voices),
       clientVoices(given.voices),
       clientBuses(static_cast<std::size_t>(given.buses) + 1),
+      clientEffects(given.effects),
       voices(given.voices),
       buses(static_cast<std::size_t>(given.buses) + 1),
       busOrder(given.buses),
       busBuffers((static_cast<std::size_t>(given.buses) + 1) * ChunkFrames * AudioOutputChannels),
+      effects(given.effects, given.buses + 1, ChunkFrames),
+      effectFrames(static_cast<std::size_t>(ChunkFrames) * AudioOutputChannels),
       scratch(ScratchSamples),
       voiceFrames(static_cast<std::size_t>(ChunkFrames) * IMixerSource::MaxChannels),
       voiceStereo(static_cast<std::size_t>(ChunkFrames) * AudioOutputChannels)
 {
     freeVoices.reserve(given.voices);
     freeBuses.reserve(given.buses);
+    freeEffects.reserve(given.effects);
+    effectOrder.reserve(given.effects);
     for (RenderBus& bus : buses)
         bus.fades = FadeList(given.fadePoints);
     for (ClientBus& bus : clientBuses)
@@ -443,7 +468,7 @@ AudioMixer::State::State(const Limits& given)
     Reset(0);
 }
 
-// Starts everything anew at a rate: no voice, the buses as the program's thread set them, the clock at 0. Only while
+// Starts everything anew at a rate: no voice, the buses and effects as the program's thread set them, the clock at 0. Only while
 // no output renders, since it writes what the mixer's thread owns.
 void AudioMixer::State::Reset(const int rate)
 {
@@ -479,9 +504,29 @@ void AudioMixer::State::Reset(const int rate)
             freeBuses.push_back(slot);
     }
     OrderBuses();
+    ResetEffects(rate);
     clock = 0;
     skipFadeRemaining = 0;
     publishedClock.store(0, std::memory_order_release);
+}
+
+// The live effects anew, and an end to those the mixer's thread had yet to report.
+void AudioMixer::State::ResetEffects(const int rate)
+{
+    effects.Reset();
+    freeEffects.clear();
+    for (std::uint32_t slot = limits.effects; slot-- > 0;)
+    {
+        if (!clientEffects[slot].live)
+            FreeEffect(slot);
+    }
+    for (const std::uint32_t slot : effectOrder)
+    {
+        const ClientEffect& held = clientEffects[slot];
+        held.effect->Configure(rate);
+        effects.Add({slot, held.bus, held.effect.get(), held.value, held.bypassed});
+    }
+    effects.Settle();
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -513,6 +558,8 @@ void AudioMixer::State::Collect()
     CollectEndedVoices();
     while (const std::optional<BusGone> gone = busReports.TryPop())
         freeBuses.push_back(gone->slot);
+    while (const std::optional<std::uint32_t> ended = effects.TakeEnded())
+        FreeEffect(*ended);
     FlushDeferred();
 }
 
@@ -553,6 +600,39 @@ std::optional<std::uint32_t> AudioMixer::State::TakeBusSlot()
     const std::uint32_t slot = freeBuses.back();
     freeBuses.pop_back();
     return slot;
+}
+
+std::optional<std::uint32_t> AudioMixer::State::TakeEffectSlot()
+{
+    if (freeEffects.empty())
+        Collect();
+    if (freeEffects.empty())
+        return std::nullopt;
+    const std::uint32_t slot = freeEffects.back();
+    freeEffects.pop_back();
+    return slot;
+}
+
+bool AudioMixer::State::IsEffectLive(const EffectId effect) const noexcept
+{
+    if (effect.slot >= clientEffects.size())
+        return false;
+    const ClientEffect& held = clientEffects[effect.slot];
+    return held.live && held.generation == effect.generation;
+}
+
+// The mixer's thread is through with the slot: another effect may have it.
+void AudioMixer::State::FreeEffect(const std::uint32_t slot) noexcept
+{
+    clientEffects[slot].effect.reset();
+    freeEffects.push_back(slot);
+}
+
+// The program's hold ends; the slot is free once the mixer's thread is through with it.
+void AudioMixer::State::ForgetEffect(const std::uint32_t slot) noexcept
+{
+    clientEffects[slot].live = false;
+    std::erase(effectOrder, slot);
 }
 
 bool AudioMixer::State::IsVoiceLive(const VoiceId voice) const noexcept
@@ -744,6 +824,11 @@ void AudioMixer::DestroyBus(const BusId bus)
             child.depth = 1;
         }
     }
+    for (std::uint32_t slot = 0; slot < state.clientEffects.size(); ++slot)
+    {
+        if (state.clientEffects[slot].live && state.clientEffects[slot].bus == bus.slot)
+            state.ForgetEffect(slot);
+    }
     state.SendLater(DestroyBusCommand{bus.slot});
 }
 
@@ -828,6 +913,81 @@ bool AudioMixer::IsBusLive(const BusId bus) const noexcept
     return state_->IsBusLive(bus);
 }
 
+std::variant<EffectId, std::string> AudioMixer::AddEffect(const BusId bus, const EffectKind kind)
+{
+    State& state = *state_;
+    if (state.sampleRate <= 0)
+        return "The mixer has no sample rate yet.";
+    if (!state.IsBusLive(bus))
+        return BusGoneMessage;
+    const MixerEffectKind* const made = FindMixerEffectKind(kind);
+    if (made == nullptr)
+        return "There is no such kind of effect.";
+    const std::optional<std::uint32_t> slot = state.TakeEffectSlot();
+    if (!slot)
+        return "All " + std::to_string(state.limits.effects) + " mixer effects are in use.";
+    ClientEffect& held = state.clientEffects[*slot];
+    held.effect = made->make();
+    held.effect->Configure(state.sampleRate);
+    if (!state.Send(AddEffectCommand{*slot, bus.slot, held.effect.get(), made->unheard, false}))
+    {
+        state.FreeEffect(*slot);
+        return QueueFullMessage;
+    }
+    ++held.generation;
+    held.live = true;
+    held.bus = bus.slot;
+    held.parameter = made->parameter;
+    held.lowest = made->lowest;
+    held.highest = made->highest;
+    held.value = made->unheard;
+    held.bypassed = false;
+    state.effectOrder.push_back(*slot);
+    return EffectId{*slot, held.generation};
+}
+
+void AudioMixer::RemoveEffect(const EffectId effect)
+{
+    if (!state_->IsEffectLive(effect))
+        return;
+    state_->ForgetEffect(effect.slot);
+    state_->SendLater(RemoveEffectCommand{effect.slot});
+}
+
+std::optional<std::string> AudioMixer::SetEffectBypassed(const EffectId effect, const bool bypassed)
+{
+    State& state = *state_;
+    if (!state.IsEffectLive(effect))
+        return EffectGoneMessage;
+    if (!state.Send(BypassEffectCommand{effect.slot, bypassed}))
+        return QueueFullMessage;
+    state.clientEffects[effect.slot].bypassed = bypassed;
+    return std::nullopt;
+}
+
+std::optional<std::string> AudioMixer::SetEffectParameter(
+    const EffectId effect, const EffectParameter parameter, const float value)
+{
+    State& state = *state_;
+    if (!state.IsEffectLive(effect))
+        return EffectGoneMessage;
+    ClientEffect& held = state.clientEffects[effect.slot];
+    if (parameter != held.parameter)
+        return "The mixer effect has no such parameter.";
+    if (!std::isfinite(value))
+        return "An effect's parameter must be finite.";
+    const float inside = std::clamp(value, held.lowest, held.highest);
+    if (!state.Send(EffectValueCommand{effect.slot, inside}))
+        return QueueFullMessage;
+    held.value = inside;
+    return std::nullopt;
+}
+
+bool AudioMixer::IsEffectLive(const EffectId effect) const noexcept
+{
+    return state_->IsEffectLive(effect);
+}
+
 void AudioMixer::Collect()
 {
     state_->Collect();
@@ -851,6 +1011,7 @@ AudioMixerCounters AudioMixer::Counters() const noexcept
 
 void AudioMixer::Render(const AudioOutputBlock& block) noexcept
 {
+    const TinyNumbersAreZero tinyNumbers;
     State& state = *state_;
     state.ApplyCommands();
     if (block.skippedFrames != 0)
@@ -973,6 +1134,7 @@ void AudioMixer::State::Apply(const CreateBusCommand& command) noexcept
 void AudioMixer::State::Apply(const DestroyBusCommand& command) noexcept
 {
     buses[command.slot].active = false;
+    effects.EndBus(command.slot);
     for (RenderVoice& voice : voices)
     {
         if (voice.bus == command.slot)
@@ -1128,9 +1290,9 @@ void AudioMixer::State::MixChunk(float* const out, const std::uint32_t frames) n
         }
     }
     for (const std::uint32_t slot : order)
-        MixBus(buses[slot], Buffer(slot), Buffer(buses[slot].parent), frames);
+        MixBus(slot, Buffer(buses[slot].parent), frames);
     std::fill_n(out, samples, 0.0F);
-    MixBus(buses[0], Buffer(0), out, frames);
+    MixBus(0, out, frames);
     for (std::uint32_t frame = 0; skipFadeRemaining != 0 && frame < frames; ++frame)
     {
         const float gain = 1.0F - static_cast<float>(skipFadeRemaining) / MixerSkipFadeFrames;
@@ -1275,9 +1437,26 @@ const float* AudioMixer::State::Window(RenderVoice& voice, const std::int64_t fi
     return scratch.data();
 }
 
-// Adds a bus's frames to `into` (its parent's, or the block for the master bus) with its volume, its mute and its
-// fade envelope, then lets go of the points that passed.
-void AudioMixer::State::MixBus(RenderBus& bus, const float* const from, float* const into, const std::uint32_t frames) noexcept
+// Adds what a bus gives to `into`: its parent's frames, or the block for the master bus.
+void AudioMixer::State::MixBus(const std::uint32_t slot, float* const into, const std::uint32_t frames) noexcept
+{
+    if (!effects.Has(slot))
+    {
+        AddShaped(buses[slot], Buffer(slot), into, frames);
+        return;
+    }
+    const std::size_t samples = static_cast<std::size_t>(frames) * AudioOutputChannels;
+    float* const shaped = effectFrames.data();
+    std::fill_n(shaped, samples, 0.0F);
+    AddShaped(buses[slot], Buffer(slot), shaped, frames);
+    effects.Run(slot, shaped, frames);
+    for (std::size_t sample = 0; sample < samples; ++sample)
+        into[sample] += shaped[sample];
+}
+
+// Adds a bus's frames to `into` with its volume, its mute and its fade envelope, then lets go of the points that
+// passed.
+void AudioMixer::State::AddShaped(RenderBus& bus, const float* const from, float* const into, const std::uint32_t frames) noexcept
 {
     const bool steady = bus.gain.remaining == 0 && bus.fades.empty();
     if (steady && bus.gain.level == 0.0F)
