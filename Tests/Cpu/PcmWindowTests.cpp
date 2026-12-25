@@ -4,6 +4,7 @@
 #include "Stream/PcmWindow.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -246,15 +247,23 @@ namespace
         Check(heapUses == 0, "a read asks nothing of the heap");
     }
 
-    // Silence after the mixer skipped `skipped` frames of a sound at the pace of real time, in frames.
-    std::size_t SilenceAfterSkip(const std::uint64_t skipped)
+    // Silence after the mixer skipped `skipped` frames of a sound at the pace of real time, in frames. Nobody wakes the
+    // supply: it finds the new place by itself, and one turn that began after the skip is enough. That is told by the
+    // turns and not by the time they took, for a busy PC lets either thread wait.
+    // `skipBlock`: the blocks of 10 ms played before the skip.
+    std::size_t SilenceAfterSkip(const std::uint64_t skipped, const int skipBlock = 20)
     {
+        constexpr int BlocksAfter = 40;
         PcmWindow window({Channels, Rate, Rate * 600});
         const LongSource source;
+        // The turns that began, and the number of the last one that ended.
+        std::atomic<std::uint64_t> begun{}, ended{};
         std::jthread supply([&](const std::stop_token& stop) {
             while (!stop.stop_requested())
             {
+                const std::uint64_t turn = ++begun;
                 Supply(window, source);
+                ended = turn;
                 window.WaitForTurn(stop);
             }
         });
@@ -264,17 +273,45 @@ namespace
         MixerRig rig(Rate);
         Check(std::holds_alternative<VoiceId>(rig.mixer.StartVoice({.source = &window})), "the voice starts");
         window.Started();
-        std::size_t silent = 0;
-        auto due = std::chrono::steady_clock::now();
-        for (int block = 0; block < 60; ++block)
-        {
-            const std::span<const float> mixed = rig.Render(Block, block == 20 ? skipped : 0);
+        const auto silenceIn = [&](const std::uint64_t skip) {
+            const std::span<const float> mixed = rig.Render(Block, skip);
             // The whole mix fades in after a skip; its first frame is 0.
-            for (std::size_t frame = 1; block >= 20 && frame < Block; ++frame)
-                silent += mixed[frame * Channels] == 0.0F ? 1 : 0;
+            std::size_t silence = 0;
+            for (std::size_t frame = 1; frame < Block; ++frame)
+                silence += mixed[frame * Channels] == 0.0F ? 1 : 0;
+            return silence;
+        };
+        auto due = std::chrono::steady_clock::now();
+        const auto waitForBlock = [&] {
             due += std::chrono::milliseconds(10);
             std::this_thread::sleep_until(due);
+        };
+        for (int block = 0; block < skipBlock; ++block)
+        {
+            static_cast<void>(silenceIn(0));
+            waitForBlock();
         }
+        std::size_t silent = silenceIn(skipped);
+        const std::uint64_t before = begun;
+        std::size_t late = 0;
+        const auto mixOn = [&] {
+            const bool caughtUp = ended > before;
+            const std::size_t silence = silenceIn(0);
+            silent += silence;
+            late += caughtUp ? silence : 0;
+        };
+        for (int block = 1; block < BlocksAfter; ++block)
+        {
+            waitForBlock();
+            mixOn();
+        }
+        // Far longer than any PC keeps a thread waiting: only a supply that never looks by itself takes it.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (ended <= before && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        Check(ended > before, "the supply looks by itself where the mixer reads");
+        mixOn();
+        Check(late == 0, "one turn of the supply after a skip the sound is back");
         Check(rig.heapUses == 0, "mixing from a window asks nothing of the heap");
         Check((window.Gaps() != 0) == (silent != 0), "a gap is silence that is heard");
         return silent;
@@ -284,12 +321,18 @@ namespace
     {
         Check(SilenceAfterSkip(Rate * 155 / 1000) == 0, "after a standstill of 155 ms the sound goes on at once");
         Check(SilenceAfterSkip(Rate * 3 / 2) == 0, "after one and a half seconds too");
-        std::size_t longest = 0;
-        for (int round = 0; round < 8; ++round)
-            longest = std::max(longest, SilenceAfterSkip(Rate * (5 + round * 40)));
-        const double milliseconds = static_cast<double>(longest) * 1000.0 / Rate;
-        std::cout << "PCM window: after a skip out of the window at most " << milliseconds << " ms are silent\n";
-        Check(milliseconds > 0.0 && milliseconds <= 100.0, "a skip out of the window is caught up with");
+        // The skips come at other moments of the supply's turns, 30 ms apart.
+        std::array<std::size_t, 8> silences{};
+        for (int round = 0; round < static_cast<int>(silences.size()); ++round)
+            silences[static_cast<std::size_t>(round)] = SilenceAfterSkip(Rate * (5 + round * 40), 20 + round * 3);
+        std::ranges::sort(silences);
+        const auto milliseconds = [](const std::size_t silence) { return static_cast<double>(silence) * 1000.0 / Rate; };
+        const double middle = milliseconds(silences[silences.size() / 2]);
+        std::cout << "PCM window: after a skip out of the window " << milliseconds(silences.front()) << " to "
+                  << milliseconds(silences.back()) << " ms are silent, " << middle << " in the middle\n";
+        Check(silences.front() > 0, "what is out of the window is silent at first");
+        // How often the supply looks. The middle of the rounds tells it: a busy PC makes a few of them wait longer.
+        Check(middle <= 100.0, "the supply looks often enough where the mixer reads");
     }
 }
 
