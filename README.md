@@ -2,4 +2,39 @@
 
 Windows용 C++20 오디오 엔진. 정적 라이브러리로 빌드하고 [PhantomCore](https://github.com/4dblackhole/PhantomCore)가 가져다 쓴다.
 
-아직 코드가 없다. 지금 PhantomCore의 `Engine/Audio`에 있는 자체 믹서와 출력을 이 저장소로 옮길 예정이다.
+지금은 뼈대뿐이다. 소리를 내는 코드는 아직 없다. PhantomCore의 `Engine/Audio`에 있는 자체 믹서와 출력을 이 저장소로 옮길 예정이다.
+
+## 빌드
+
+Visual Studio 2022(MSVC v143)와 Windows SDK가 필요하다. 다른 SDK는 필요 없다.
+
+```powershell
+msbuild PhantomAudio.sln /m /p:Configuration=Release /p:Platform=x64
+```
+
+빌드하면 `package` 폴더가 생긴다. 가져다 쓰는 프로그램은 이 폴더만 본다.
+
+```text
+package/
+├─ include/PhantomAudio.h
+└─ lib/x64/<Debug|Release|QA>/PhantomAudio.lib, PhantomAudio.pdb
+```
+
+| 구성 | 런타임 | 쓰는 때 |
+| --- | --- | --- |
+| Debug | `/MDd` | 디버그 빌드 |
+| Release | `/MT`, 전체 최적화(`/GL`) | 배포 |
+| QA | Release와 같다 | PhantomCore의 QA가 링크한다 |
+
+`/GL`로 만든 lib는 같은 컴파일러 판에서만 링크된다. 다른 폴더에 만들려면 `/p:PhantomAudioPackageDir=<폴더>\`를 준다.
+
+## 폴더
+
+| 폴더 | 내용 |
+| --- | --- |
+| `include` | 공개 헤더 `PhantomAudio.h` 하나 |
+| `Source` | 라이브러리. `Support`는 실패 보고와 핸들·COM RAII |
+| `Tests/Cpu`, `Tests/Device` | 장치 없이 도는 시험, 소리 장치가 필요한 시험 |
+| `Props` | 프로젝트가 함께 쓰는 빌드 설정 |
+| `Scripts/Verify` | 검증 스크립트([Testing](Docs/Testing.md)) |
+| `Docs` | [결정](Docs/Decisions.md), [검증](Docs/Testing.md) |
