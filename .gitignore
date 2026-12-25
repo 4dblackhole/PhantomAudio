@@ -1,0 +1,12 @@
+.vs/
+bin/
+build/
+*.user
+*.suo
+*.VC.db
+*.VC.VC.opendb
+
+# Third-party SDKs (the ASIO SDK among them) and runtime binaries are supplied locally.
+ThirdParty/
+*.dll
+*.lib
