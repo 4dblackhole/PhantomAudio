@@ -17,7 +17,7 @@ msbuild PhantomAudio.sln /m /p:Configuration=Release /p:Platform=x64
 ```text
 package/
 ├─ include/PhantomAudio.h
-└─ lib/x64/<Debug|Release|QA>/PhantomAudio.lib, PhantomAudio.pdb
+└─ lib/x64/<Debug|Release|QA>/PhantomAudio.lib
 ```
 
 | 구성 | 런타임 | 쓰는 때 |
@@ -26,7 +26,7 @@ package/
 | Release | `/MT`, 전체 최적화(`/GL`) | 배포 |
 | QA | Release와 같다 | PhantomCore의 QA가 링크한다 |
 
-`/GL`로 만든 lib는 같은 컴파일러 판에서만 링크된다. 다른 폴더에 만들려면 `/p:PhantomAudioPackageDir=<폴더>\`를 준다.
+디버그 정보는 lib 안에 있다(`/Z7`). `/GL`로 만든 lib는 같은 컴파일러 판에서만 링크된다. 다른 폴더에 만들려면 `/p:PhantomAudioPackageDir=<폴더>\`를 준다.
 
 ## 폴더
 

@@ -3,9 +3,9 @@
 namespace PhantomAudio
 {
 // COM on the calling thread for as long as this lives: CoUninitialize at the end matches a CoInitializeEx that
-// succeeded, and nothing is undone for one that failed. The library enters an apartment only on threads of its own; on
-// the program's threads COM is the program's. This header does not include Windows.h: the model is the COINIT flags as
-// a DWORD (unsigned long) and the result an HRESULT (long).
+// succeeded, and nothing is undone for one that failed. On a thread of the program that already is in an apartment it
+// changes nothing but the count, so the program's COM stays as the program set it up. This header does not include
+// Windows.h: the model is the COINIT flags as a DWORD (unsigned long) and the result an HRESULT (long).
 class ComApartment final
 {
 public:

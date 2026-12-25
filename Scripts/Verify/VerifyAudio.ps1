@@ -2,7 +2,7 @@
 param([ValidateSet('Build', 'Rebuild')][string]$Target = 'Rebuild', [switch]$SkipDevice, [switch]$FullCpu)
 # 병합 전 검증(Docs/Testing.md). 모든 단계를 돌리고 끝에 결과 표를 적습니다. 하나라도 실패하면 exit 1.
 #   1. PhantomAudio.sln Debug·Release·QA 빌드 + MSVC Code Analysis(기본 Rebuild). 경고도 실패
-#   2. 공개 헤더(CheckPublicHeader.ps1), 구성마다 묶음에 lib와 pdb가 있는지
+#   2. 공개 헤더(CheckPublicHeader.ps1), 구성마다 묶음에 lib가 있는지
 #   3. CPU 시험 Debug·Release·QA
 #   4. 장치 시험: 구성마다 실행 파일이 알려 주는 목록(--list)을 하나씩 별도 프로세스로
 #   5. 스타일 검사(self-test, 전체)
@@ -78,8 +78,9 @@ function Invoke-SolutionBuild([string]$Configuration) {
     $diagnostics = @(Select-String -LiteralPath $log -Pattern ': (fatal )?error [A-Za-z]+\d+|: warning [A-Za-z]+\d+' | Select-Object -First 40)
     $diagnostics | ForEach-Object { Write-Host "  $($_.Line)" }
     Add-Result "build $Configuration" (($code -eq 0) -and ($diagnostics.Count -eq 0)) "log: $log"
-    $missing = @('PhantomAudio.lib', 'PhantomAudio.pdb' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $root "package\lib\x64\$Configuration\$_")) })
-    Add-Result "package $Configuration" ($missing.Count -eq 0) $(if ($missing.Count) { "missing $($missing -join ', ')" } else { '' })
+    $library = Join-Path $root "package\lib\x64\$Configuration\PhantomAudio.lib"
+    $made = Test-Path -LiteralPath $library
+    Add-Result "package $Configuration" $made $(if (-not $made) { "missing $library" } else { '' })
 }
 
 function Invoke-Logged([string]$Name, [string]$Log, [scriptblock]$Command) {
