@@ -67,6 +67,12 @@
     <ClInclude Include="System\MemorySource.h" />
     <ClInclude Include="System\SystemCore.h" />
     <ClCompile Include="System\SystemCore.cpp" />
+    <ClInclude Include="Stream\PcmSupply.h" />
+    <ClCompile Include="Stream\PcmSupply.cpp" />
+    <ClInclude Include="Stream\PcmWindow.h" />
+    <ClCompile Include="Stream\PcmWindow.cpp" />
+    <ClInclude Include="Stream\StreamedSounds.h" />
+    <ClCompile Include="Stream\StreamedSounds.cpp" />
     <ClInclude Include="Support\ComApartment.h" />
     <ClInclude Include="Support\ContractFailure.h" />
     <ClInclude Include="Support\UniqueHandle.h" />
