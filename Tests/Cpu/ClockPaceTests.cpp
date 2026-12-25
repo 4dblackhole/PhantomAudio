@@ -732,6 +732,8 @@ namespace
             core.Update();
         }
         Check(supplied, "the supply keeps ahead of the device");
+        // The device asks for nothing more; letting go of the sound tells whether it ever ran out.
+        listening.blocksPerUpdate = 0;
         core.ReleaseSound(std::get<SoundId>(sound));
         core.Update();
         for (const std::string& record : core.TakeRecords())
