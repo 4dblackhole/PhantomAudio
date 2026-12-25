@@ -51,6 +51,7 @@
     <ClInclude Include="Output\AudioOutput.h" />
     <ClInclude Include="Output\AudioOutputPacer.h" />
     <ClInclude Include="Output\AudioStreamHandover.h" />
+    <ClInclude Include="Output\ClockPaceLoop.h" />
     <ClCompile Include="Output\DevicelessAudioOutput.cpp" />
     <ClInclude Include="Output\Wasapi\DeviceSampleWriter.h" />
     <ClCompile Include="Output\Wasapi\DeviceSampleWriter.cpp" />
@@ -65,6 +66,8 @@
     <ClInclude Include="Output\Wasapi\WasapiSharedStream.h" />
     <ClCompile Include="Output\Wasapi\WasapiSharedStream.cpp" />
     <ClInclude Include="System\MemorySource.h" />
+    <ClInclude Include="System\PacedSource.h" />
+    <ClCompile Include="System\PacedSource.cpp" />
     <ClInclude Include="System\SystemCore.h" />
     <ClCompile Include="System\SystemCore.cpp" />
     <ClInclude Include="Support\ComApartment.h" />
