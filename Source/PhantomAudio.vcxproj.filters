@@ -3,6 +3,7 @@
   <ItemGroup>
     <Filter Include="Mixer" />
     <Filter Include="Output" />
+    <Filter Include="Output\Wasapi" />
     <Filter Include="Support" />
     <ClInclude Include="..\include\PhantomAudio.h" />
     <ClInclude Include="Mixer\AudioMixer.h"><Filter>Mixer</Filter></ClInclude>
@@ -12,6 +13,21 @@
     <ClCompile Include="Mixer\MixerResampler.cpp"><Filter>Mixer</Filter></ClCompile>
     <ClInclude Include="Mixer\SpscQueue.h"><Filter>Mixer</Filter></ClInclude>
     <ClInclude Include="Output\AudioOutput.h"><Filter>Output</Filter></ClInclude>
+    <ClInclude Include="Output\AudioOutputPacer.h"><Filter>Output</Filter></ClInclude>
+    <ClInclude Include="Output\AudioStreamHandover.h"><Filter>Output</Filter></ClInclude>
+    <ClCompile Include="Output\DevicelessAudioOutput.cpp"><Filter>Output</Filter></ClCompile>
+    <ClInclude Include="Output\Wasapi\DeviceSampleWriter.h"><Filter>Output\Wasapi</Filter></ClInclude>
+    <ClCompile Include="Output\Wasapi\DeviceSampleWriter.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
+    <ClInclude Include="Output\Wasapi\SharedBufferTimeline.h"><Filter>Output\Wasapi</Filter></ClInclude>
+    <ClCompile Include="Output\Wasapi\SharedBufferTimeline.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
+    <ClInclude Include="Output\Wasapi\WasapiDevices.h"><Filter>Output\Wasapi</Filter></ClInclude>
+    <ClCompile Include="Output\Wasapi\WasapiDevices.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
+    <ClInclude Include="Output\Wasapi\WasapiError.h"><Filter>Output\Wasapi</Filter></ClInclude>
+    <ClCompile Include="Output\Wasapi\WasapiError.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
+    <ClInclude Include="Output\Wasapi\WasapiSharedOutput.h"><Filter>Output\Wasapi</Filter></ClInclude>
+    <ClCompile Include="Output\Wasapi\WasapiSharedOutput.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
+    <ClInclude Include="Output\Wasapi\WasapiSharedStream.h"><Filter>Output\Wasapi</Filter></ClInclude>
+    <ClCompile Include="Output\Wasapi\WasapiSharedStream.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
     <ClInclude Include="Support\ComApartment.h"><Filter>Support</Filter></ClInclude>
     <ClCompile Include="Support\ComApartment.cpp"><Filter>Support</Filter></ClCompile>
     <ClInclude Include="Support\ContractFailure.h"><Filter>Support</Filter></ClInclude>
