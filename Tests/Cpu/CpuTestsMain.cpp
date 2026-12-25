@@ -1,4 +1,7 @@
 #include "AudioMixerTests.h"
+#include "AudioOutputTests.h"
+#include "DeviceSampleWriterTests.h"
+#include "SharedBufferTimelineTests.h"
 #include "TestTable.h"
 
 #include <array>
@@ -16,9 +19,12 @@ int main(const int argc, const char* const* const argv)
         return RunContractChild(argv[2]);
     constexpr std::array Tests{
         NamedTest{"contract-failure", &TestContractFailure},
+        NamedTest{"device-sample-writer", &TestDeviceSampleWriter},
         NamedTest{"mixer", &TestAudioMixer},
         NamedTest{"mixer-stress", &TestAudioMixerStress},
+        NamedTest{"outputs", &TestAudioOutputs},
         NamedTest{"public-header", &TestPublicHeader},
+        NamedTest{"shared-buffer-timeline", &TestSharedBufferTimeline},
         NamedTest{"support", &TestSupport},
     };
     return RunTests(Tests, argc, argv);
