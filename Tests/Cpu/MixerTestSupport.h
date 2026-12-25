@@ -50,7 +50,7 @@ private:
 class MixerRig final
 {
 public:
-    explicit MixerRig(const int sampleRate, const PhantomAudio::AudioMixerLimits& limits = {}) : mixer(limits)
+    explicit MixerRig(const int sampleRate, const PhantomAudio::Limits& limits = {}) : mixer(limits)
     {
         mixer.Configure(sampleRate);
     }

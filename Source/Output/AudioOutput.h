@@ -3,6 +3,8 @@
 // Audio feature: the one boundary between what mixes the sound and what plays it. An output opens a device (or none),
 // says what it opened, and then asks its source for the next frames; the source is the mixer.
 
+#include "PhantomAudio.h"
+
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -11,25 +13,11 @@
 #include <variant>
 #include <vector>
 
-
 namespace PhantomAudio
 {
-enum class AudioOutputBackend
-{
-    Automatic,
-    Wasapi,
-    Asio,
-    NoSound,
-    // Mixes into nothing but AudioConfig::mixObserver, in stereo and only when told: each AudioSystem::Update mixes
-    // one block (dspBufferLength) on the calling thread, as fast as it is called. Its clock snapshots count mixed sound
-    // instead of real time, so whatever schedules by them runs at that pace. For an AudioSystem of its own beside the
-    // one that is heard, such as the sound of a video file.
-    Offline,
-};
-
 struct AudioDeviceInfo
 {
-    AudioOutputBackend backend{AudioOutputBackend::Automatic};
+    OutputKind backend{OutputKind::Automatic};
     // The device's place in the output's driver list (OutputDrivers fills every entry).
     int driverIndex{};
     std::string name;
@@ -63,7 +51,7 @@ struct AudioOutputBlock
     std::uint32_t latencyFrames{};
 };
 
-// What an output plays. Render runs on the output's thread (Offline: inside IAudioOutput::Update, on the Client
+// What an output plays. Render runs on the output's thread (Offline: inside IAudioOutput::Update, on the program's
 // thread): it must not lock, allocate or wait, and it must fill the block.
 class IAudioOutputSource
 {
@@ -111,13 +99,13 @@ struct AudioOutputChanges
 };
 
 // One way of playing the mixed sound: WASAPI shared or exclusive, ASIO, a clock without a device, or nothing but
-// the block AudioSystem::Update asks for. Open, Start, Update, Stop and Close are called on the Client thread.
+// the block System::Update asks for. Open, Start, Update, Stop and Close are called on the program's thread.
 class IAudioOutput
 {
 public:
     virtual ~IAudioOutput() = default;
 
-    [[nodiscard]] virtual AudioOutputBackend Kind() const noexcept = 0;
+    [[nodiscard]] virtual OutputKind Kind() const noexcept = 0;
     // The devices this output can open now; empty for an output without devices. The reason instead when they
     // cannot be listed.
     [[nodiscard]] virtual std::variant<std::vector<AudioDeviceInfo>, std::string> Devices() = 0;
@@ -127,7 +115,7 @@ public:
     // Starts asking `source` for blocks of the opened stream. The source outlives the stream: it is borrowed until
     // Stop or Close returns.
     [[nodiscard]] virtual std::optional<std::string> Start(IAudioOutputSource& source) = 0;
-    // Once per AudioSystem::Update. Offline renders its one block here; an output with a device reports what
+    // Once per System::Update. Offline renders its one block here; an output with a device reports what
     // changed.
     [[nodiscard]] virtual AudioOutputChanges Update() = 0;
     // Stops asking. No Render runs once it returns; the stream stays open and Start plays it again.

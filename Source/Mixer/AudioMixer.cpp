@@ -42,7 +42,7 @@ namespace
     struct StartVoiceCommand
     {
         std::uint32_t slot{}, generation{};
-        // Borrowed from the Client thread's caller until the voice's end is reported.
+        // Borrowed from the program's thread's caller until the voice's end is reported.
         IMixerSource* source{}; // style-allow(raw-pointer-member): crosses to the mixer's thread, which takes no lock
         std::uint32_t bus{};
         float volume{}, pitch{};
@@ -164,7 +164,7 @@ namespace
         return from.volume + static_cast<float>(share) * (after->volume - from.volume);
     }
 
-    // Fade points in clock order, in room for AudioMixerLimits::fadePoints.
+    // Fade points in clock order, in room for Limits::fadePoints.
     using FadeList = FixedList<FadePoint>;
 
     // Puts a point in clock order; a point at a clock that has one replaces its volume.
@@ -298,7 +298,7 @@ namespace
         }
     };
 
-    // The Client thread's own record of a voice slot and a bus slot.
+    // The program's thread's own record of a voice slot and a bus slot.
     struct ClientVoice
     {
         std::uint32_t generation{};
@@ -329,9 +329,9 @@ namespace
 
 struct AudioMixer::State
 {
-    explicit State(const AudioMixerLimits& limits);
+    explicit State(const Limits& limits);
 
-    // ---- Client thread ----
+    // ---- The program's thread ----
     [[nodiscard]] bool Send(const Command& command);
     void SendLater(const Command& command);
     void FlushDeferred();
@@ -339,10 +339,10 @@ struct AudioMixer::State
     void CollectEndedVoices();
     [[nodiscard]] std::optional<std::uint32_t> TakeVoiceSlot();
     [[nodiscard]] std::optional<std::uint32_t> TakeBusSlot();
-    [[nodiscard]] bool IsVoiceLive(MixerVoiceId voice) const noexcept;
-    [[nodiscard]] bool IsBusLive(MixerBusId bus) const noexcept;
+    [[nodiscard]] bool IsVoiceLive(VoiceId voice) const noexcept;
+    [[nodiscard]] bool IsBusLive(BusId bus) const noexcept;
     [[nodiscard]] std::optional<std::string> RefuseStart(const MixerVoiceStart& start) const;
-    [[nodiscard]] StartVoiceCommand MakeStart(const MixerVoiceStart& start, MixerVoiceId voice) const noexcept;
+    [[nodiscard]] StartVoiceCommand MakeStart(const MixerVoiceStart& start, VoiceId voice) const noexcept;
     void Reset(int rate);
 
     // ---- Mixer thread ----
@@ -376,7 +376,7 @@ struct AudioMixer::State
     void MixBus(RenderBus& bus, const float* from, float* into, std::uint32_t frames) noexcept;
     [[nodiscard]] float* Buffer(std::uint32_t bus) noexcept;
 
-    const AudioMixerLimits limits;
+    const Limits limits;
     // Written by Reset while no output renders; read by both threads.
     int sampleRate{};
 
@@ -386,13 +386,13 @@ struct AudioMixer::State
     // was taken.
     SpscQueue<BusGone> busReports;
     // By voice slot: the generation of the last voice that ended there, 0 before any did. The mixer's thread writes
-    // it and Collect compares it with the generation the Client thread holds. A slot has one place for it however
+    // it and Collect compares it with the generation the program's thread holds. A slot has one place for it however
     // often its voice was restarted, so no end is lost and nothing here can fill up.
     FixedArray<std::atomic<std::uint32_t>> endedGenerations;
     std::atomic<std::uint64_t> publishedClock{};
     std::atomic<std::uint64_t> skips{}, skippedFrames{}, missingSourceFrames{};
 
-    // ---- Client thread ----
+    // ---- The program's thread ----
     std::vector<ClientVoice> clientVoices;
     std::vector<std::uint32_t> freeVoices;
     std::size_t liveVoices{};
@@ -419,7 +419,7 @@ struct AudioMixer::State
     std::uint32_t skipFadeRemaining{};
 };
 
-AudioMixer::State::State(const AudioMixerLimits& given)
+AudioMixer::State::State(const Limits& given)
     : limits(given),
       commands(given.commands),
       busReports(given.buses),
@@ -443,7 +443,7 @@ AudioMixer::State::State(const AudioMixerLimits& given)
     Reset(0);
 }
 
-// Starts everything anew at a rate: no voice, the buses as the Client thread set them, the clock at 0. Only while
+// Starts everything anew at a rate: no voice, the buses as the program's thread set them, the clock at 0. Only while
 // no output renders, since it writes what the mixer's thread owns.
 void AudioMixer::State::Reset(const int rate)
 {
@@ -485,7 +485,7 @@ void AudioMixer::State::Reset(const int rate)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Client thread
+// The program's thread
 // ---------------------------------------------------------------------------------------------------------------
 
 bool AudioMixer::State::Send(const Command& command)
@@ -516,7 +516,7 @@ void AudioMixer::State::Collect()
     FlushDeferred();
 }
 
-// A voice has ended when the mixer's thread wrote the generation the Client thread holds for its slot. An older
+// A voice has ended when the mixer's thread wrote the generation the program's thread holds for its slot. An older
 // generation there is the end of a voice a restart replaced since.
 void AudioMixer::State::CollectEndedVoices()
 {
@@ -555,7 +555,7 @@ std::optional<std::uint32_t> AudioMixer::State::TakeBusSlot()
     return slot;
 }
 
-bool AudioMixer::State::IsVoiceLive(const MixerVoiceId voice) const noexcept
+bool AudioMixer::State::IsVoiceLive(const VoiceId voice) const noexcept
 {
     if (voice.slot >= clientVoices.size())
         return false;
@@ -563,7 +563,7 @@ bool AudioMixer::State::IsVoiceLive(const MixerVoiceId voice) const noexcept
     return held.live && held.generation == voice.generation;
 }
 
-bool AudioMixer::State::IsBusLive(const MixerBusId bus) const noexcept
+bool AudioMixer::State::IsBusLive(const BusId bus) const noexcept
 {
     if (bus.slot >= clientBuses.size())
         return false;
@@ -589,13 +589,13 @@ std::optional<std::string> AudioMixer::State::RefuseStart(const MixerVoiceStart&
     return std::nullopt;
 }
 
-StartVoiceCommand AudioMixer::State::MakeStart(const MixerVoiceStart& start, const MixerVoiceId voice) const noexcept
+StartVoiceCommand AudioMixer::State::MakeStart(const MixerVoiceStart& start, const VoiceId voice) const noexcept
 {
     return {voice.slot, voice.generation, start.source, start.bus.slot, start.volume, start.pitch, start.paused,
             start.startClock, start.endClock, start.startFrame};
 }
 
-AudioMixer::AudioMixer(const AudioMixerLimits& limits) : state_(std::make_unique<State>(limits)) {}
+AudioMixer::AudioMixer(const Limits& limits) : state_(std::make_unique<State>(limits)) {}
 
 AudioMixer::~AudioMixer() = default;
 
@@ -609,7 +609,7 @@ int AudioMixer::SampleRate() const noexcept
     return state_->sampleRate;
 }
 
-std::variant<MixerVoiceId, std::string> AudioMixer::StartVoice(const MixerVoiceStart& start)
+std::variant<VoiceId, std::string> AudioMixer::StartVoice(const MixerVoiceStart& start)
 {
     State& state = *state_;
     if (auto refused = state.RefuseStart(start))
@@ -618,7 +618,7 @@ std::variant<MixerVoiceId, std::string> AudioMixer::StartVoice(const MixerVoiceS
     if (!slot)
         return "All " + std::to_string(state.limits.voices) + " mixer voices are in use.";
     ClientVoice& held = state.clientVoices[*slot];
-    const MixerVoiceId voice{*slot, held.generation + 1};
+    const VoiceId voice{*slot, held.generation + 1};
     if (!state.Send(state.MakeStart(start, voice)))
     {
         state.freeVoices.push_back(*slot);
@@ -631,7 +631,7 @@ std::variant<MixerVoiceId, std::string> AudioMixer::StartVoice(const MixerVoiceS
     return voice;
 }
 
-std::variant<MixerVoiceId, std::string> AudioMixer::RestartVoice(const MixerVoiceId voice, const MixerVoiceStart& start)
+std::variant<VoiceId, std::string> AudioMixer::RestartVoice(const VoiceId voice, const MixerVoiceStart& start)
 {
     State& state = *state_;
     if (!state.IsVoiceLive(voice))
@@ -643,20 +643,20 @@ std::variant<MixerVoiceId, std::string> AudioMixer::RestartVoice(const MixerVoic
         return "A restart keeps the voice's source.";
     // A new generation: the mixer's thread may have ended the voice by itself a moment ago, and that end, which
     // Collect has not seen yet, must not be taken for the end of what starts here.
-    const MixerVoiceId restarted{voice.slot, held.generation + 1};
+    const VoiceId restarted{voice.slot, held.generation + 1};
     if (!state.Send(state.MakeStart(start, restarted)))
         return QueueFullMessage;
     held.generation = restarted.generation;
     return restarted;
 }
 
-void AudioMixer::StopVoice(const MixerVoiceId voice)
+void AudioMixer::StopVoice(const VoiceId voice)
 {
     if (state_->IsVoiceLive(voice))
         state_->SendLater(StopVoiceCommand{voice.slot, voice.generation});
 }
 
-std::optional<std::string> AudioMixer::SetVoicePaused(const MixerVoiceId voice, const bool paused)
+std::optional<std::string> AudioMixer::SetVoicePaused(const VoiceId voice, const bool paused)
 {
     if (!state_->IsVoiceLive(voice))
         return VoiceEndedMessage;
@@ -664,7 +664,7 @@ std::optional<std::string> AudioMixer::SetVoicePaused(const MixerVoiceId voice, 
         ? std::nullopt : std::optional<std::string>(QueueFullMessage);
 }
 
-std::optional<std::string> AudioMixer::SetVoiceVolume(const MixerVoiceId voice, const float volume)
+std::optional<std::string> AudioMixer::SetVoiceVolume(const VoiceId voice, const float volume)
 {
     if (!state_->IsVoiceLive(voice))
         return VoiceEndedMessage;
@@ -674,7 +674,7 @@ std::optional<std::string> AudioMixer::SetVoiceVolume(const MixerVoiceId voice, 
         ? std::nullopt : std::optional<std::string>(QueueFullMessage);
 }
 
-std::optional<std::string> AudioMixer::SetVoicePitch(const MixerVoiceId voice, const float pitch)
+std::optional<std::string> AudioMixer::SetVoicePitch(const VoiceId voice, const float pitch)
 {
     if (!state_->IsVoiceLive(voice))
         return VoiceEndedMessage;
@@ -685,7 +685,7 @@ std::optional<std::string> AudioMixer::SetVoicePitch(const MixerVoiceId voice, c
 }
 
 std::optional<std::string> AudioMixer::SetVoiceDelay(
-    const MixerVoiceId voice, const std::uint64_t startClock, const std::optional<std::uint64_t> endClock)
+    const VoiceId voice, const std::uint64_t startClock, const std::optional<std::uint64_t> endClock)
 {
     if (!state_->IsVoiceLive(voice))
         return VoiceEndedMessage;
@@ -693,7 +693,7 @@ std::optional<std::string> AudioMixer::SetVoiceDelay(
         ? std::nullopt : std::optional<std::string>(QueueFullMessage);
 }
 
-bool AudioMixer::IsVoiceLive(const MixerVoiceId voice) const noexcept
+bool AudioMixer::IsVoiceLive(const VoiceId voice) const noexcept
 {
     return state_->IsVoiceLive(voice);
 }
@@ -703,7 +703,7 @@ std::size_t AudioMixer::LiveVoices() const noexcept
     return state_->liveVoices;
 }
 
-std::variant<MixerBusId, std::string> AudioMixer::CreateBus(const MixerBusId parent)
+std::variant<BusId, std::string> AudioMixer::CreateBus(const BusId parent)
 {
     State& state = *state_;
     if (!state.IsBusLive(parent))
@@ -727,10 +727,10 @@ std::variant<MixerBusId, std::string> AudioMixer::CreateBus(const MixerBusId par
     held.pitch = 1.0F;
     held.muted = false;
     held.fades.Clear();
-    return MixerBusId{*slot, generation};
+    return BusId{*slot, generation};
 }
 
-void AudioMixer::DestroyBus(const MixerBusId bus)
+void AudioMixer::DestroyBus(const BusId bus)
 {
     State& state = *state_;
     if (bus.slot == 0 || !state.IsBusLive(bus))
@@ -747,7 +747,7 @@ void AudioMixer::DestroyBus(const MixerBusId bus)
     state.SendLater(DestroyBusCommand{bus.slot});
 }
 
-std::optional<std::string> AudioMixer::SetBusVolume(const MixerBusId bus, const float volume)
+std::optional<std::string> AudioMixer::SetBusVolume(const BusId bus, const float volume)
 {
     State& state = *state_;
     if (!state.IsBusLive(bus))
@@ -760,7 +760,7 @@ std::optional<std::string> AudioMixer::SetBusVolume(const MixerBusId bus, const 
     return std::nullopt;
 }
 
-std::optional<std::string> AudioMixer::SetBusPitch(const MixerBusId bus, const float pitch)
+std::optional<std::string> AudioMixer::SetBusPitch(const BusId bus, const float pitch)
 {
     State& state = *state_;
     if (!state.IsBusLive(bus))
@@ -773,7 +773,7 @@ std::optional<std::string> AudioMixer::SetBusPitch(const MixerBusId bus, const f
     return std::nullopt;
 }
 
-std::optional<std::string> AudioMixer::SetBusMuted(const MixerBusId bus, const bool muted)
+std::optional<std::string> AudioMixer::SetBusMuted(const BusId bus, const bool muted)
 {
     State& state = *state_;
     if (!state.IsBusLive(bus))
@@ -785,7 +785,7 @@ std::optional<std::string> AudioMixer::SetBusMuted(const MixerBusId bus, const b
 }
 
 std::optional<std::string> AudioMixer::AddBusFadePoint(
-    const MixerBusId bus, const std::uint64_t clock, const float volume, const bool ramp)
+    const BusId bus, const std::uint64_t clock, const float volume, const bool ramp)
 {
     State& state = *state_;
     if (!state.IsBusLive(bus))
@@ -812,7 +812,7 @@ std::optional<std::string> AudioMixer::AddBusFadePoint(
 }
 
 std::optional<std::string> AudioMixer::ClearBusFadePoints(
-    const MixerBusId bus, const std::uint64_t beginClock, const std::uint64_t endClock)
+    const BusId bus, const std::uint64_t beginClock, const std::uint64_t endClock)
 {
     State& state = *state_;
     if (!state.IsBusLive(bus))
@@ -823,7 +823,7 @@ std::optional<std::string> AudioMixer::ClearBusFadePoints(
     return std::nullopt;
 }
 
-bool AudioMixer::IsBusLive(const MixerBusId bus) const noexcept
+bool AudioMixer::IsBusLive(const BusId bus) const noexcept
 {
     return state_->IsBusLive(bus);
 }
@@ -878,9 +878,9 @@ RenderVoice* AudioMixer::State::Find(const std::uint32_t slot, const std::uint32
 
 void AudioMixer::State::Apply(const StartVoiceCommand& command) noexcept
 {
-    // The slot is the Client thread's to give: free for a new voice, or its live voice's for a restart. A restart
+    // The slot is the program's thread's to give: free for a new voice, or its live voice's for a restart. A restart
     // replaces the voice that plays there without an end of its own, and starts just the same when that voice ended
-    // by itself since the Client thread last looked.
+    // by itself since the program's thread last looked.
     RenderVoice& voice = voices[command.slot];
     if (!voice.active)
         ++activeVoices;
@@ -1034,7 +1034,7 @@ void AudioMixer::State::EndVoice(RenderVoice& voice) noexcept
 {
     voice.active = false;
     --activeVoices;
-    // The last touch of the voice's source: the Client thread may let go of it once it reads this.
+    // The last touch of the voice's source: the program's thread may let go of it once it reads this.
     const auto slot = static_cast<std::size_t>(&voice - voices.data());
     endedGenerations[slot].store(voice.generation, std::memory_order_release);
 }

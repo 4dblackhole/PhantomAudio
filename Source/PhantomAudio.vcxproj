@@ -41,6 +41,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\include\PhantomAudio.h" />
+    <ClCompile Include="Api\System.cpp" />
     <ClInclude Include="Mixer\AudioMixer.h" />
     <ClInclude Include="Mixer\FixedStorage.h" />
     <ClInclude Include="Mixer\MixerResampler.h" />
@@ -63,6 +64,9 @@
     <ClCompile Include="Output\Wasapi\WasapiSharedOutput.cpp" />
     <ClInclude Include="Output\Wasapi\WasapiSharedStream.h" />
     <ClCompile Include="Output\Wasapi\WasapiSharedStream.cpp" />
+    <ClInclude Include="System\MemorySource.h" />
+    <ClInclude Include="System\SystemCore.h" />
+    <ClCompile Include="System\SystemCore.cpp" />
     <ClInclude Include="Support\ComApartment.h" />
     <ClInclude Include="Support\ContractFailure.h" />
     <ClInclude Include="Support\UniqueHandle.h" />

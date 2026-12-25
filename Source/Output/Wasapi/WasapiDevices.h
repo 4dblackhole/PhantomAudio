@@ -27,7 +27,7 @@ struct WasapiDevice
     int index{};
 };
 
-// Client thread only, which must have entered a COM apartment.
+// The program's thread only, which must have entered a COM apartment.
 class WasapiDevices final
 {
 public:
