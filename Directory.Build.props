@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <PhantomAudioRoot>$(MSBuildThisFileDirectory)</PhantomAudioRoot>
+    <!-- What a program that uses the library sees: include\PhantomAudio.h and lib\x64\<configuration>\PhantomAudio.lib. -->
+    <PhantomAudioPackageDir Condition="'$(PhantomAudioPackageDir)' == ''">$(PhantomAudioRoot)package\</PhantomAudioPackageDir>
+    <BaseOutputPath>$(PhantomAudioRoot)bin\</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(PhantomAudioRoot)build\obj\</BaseIntermediateOutputPath>
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+    <UseMultiToolTask>true</UseMultiToolTask>
+    <EnforceProcessCountAcrossBuilds>true</EnforceProcessCountAcrossBuilds>
+  </PropertyGroup>
+</Project>

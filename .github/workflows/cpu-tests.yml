@@ -1,0 +1,56 @@
+name: CPU tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  style:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check code style
+        shell: pwsh
+        run: |
+          python Scripts/Verify/check_style.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Scripts/Verify/check_style.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check the public header
+        shell: pwsh
+        run: |
+          ./Scripts/Verify/CheckPublicHeader.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  cpu:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release, QA]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
+        with:
+          msbuild-architecture: x64
+      # The device tests are built too, so that they keep compiling; they need a sound device to run.
+      - name: Build
+        shell: pwsh
+        run: |
+          msbuild PhantomAudio.sln /m /t:Rebuild /p:Configuration=${{ matrix.configuration }} /p:Platform=x64 /p:RunCodeAnalysis=true /v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run CPU tests
+        shell: pwsh
+        run: |
+          & './bin/x64/${{ matrix.configuration }}/PhantomAudio.Cpu.Tests.exe'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
