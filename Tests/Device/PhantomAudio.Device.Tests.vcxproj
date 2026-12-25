@@ -45,6 +45,7 @@
   <ItemGroup>
     <ClCompile Include="DeviceTestsMain.cpp" />
     <ClCompile Include="DefaultDeviceTests.cpp" />
+    <ClCompile Include="DeviceClockTests.cpp" />
     <ClCompile Include="SystemDeviceTests.cpp" />
     <ClInclude Include="SystemDeviceTests.h" />
     <ClCompile Include="SystemOnDeviceTests.cpp" />

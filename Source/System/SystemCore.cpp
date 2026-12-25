@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <utility>
 
@@ -456,6 +457,11 @@ std::uint32_t SystemCore::OutputLatencyFrames() const noexcept
     return latencyFrames_.load(std::memory_order_relaxed);
 }
 
+double SystemCore::ClockPace() const noexcept
+{
+    return pace_.load(std::memory_order_relaxed);
+}
+
 void SystemCore::Render(const AudioOutputBlock& block) noexcept
 {
     AudioMixer& mixer = *mixer_;
@@ -464,7 +470,10 @@ void SystemCore::Render(const AudioOutputBlock& block) noexcept
         standstills_.fetch_add(1, std::memory_order_relaxed);
         standstillFrames_.fetch_add(block.skippedFrames, std::memory_order_relaxed);
     }
-    const AudioStreamJoin join = handover_.Take(block, mixer.Clock());
+    // A stream that is read at a pace is read ahead: its first frame plays that far behind the clock.
+    const double behind = paces_ ? paced_.Behind() : 0.0;
+    const AudioStreamJoin join = handover_.Take(block, mixer.Clock(), behind);
+    pace_.store(join.pace, std::memory_order_relaxed);
     waitIsShift_ = join.shifted || (waitIsShift_ && waitedFrames_ != 0);
     if (join.shifted)
         shifts_.fetch_add(1, std::memory_order_relaxed);
@@ -488,9 +497,12 @@ void SystemCore::Render(const AudioOutputBlock& block) noexcept
         timed.frames = block.frames - join.heldFrames;
         timed.skippedFrames = join.skippedFrames;
         timed.latencyFrames = block.latencyFrames + join.heldFrames;
-        mixer.Render(timed);
+        if (paces_)
+            paced_.Render(mixer, timed, join.pace);
+        else
+            mixer.Render(timed);
     }
-    latencyFrames_.store(block.latencyFrames, std::memory_order_relaxed);
+    latencyFrames_.store(block.latencyFrames + static_cast<std::uint32_t>(std::llround(behind)), std::memory_order_relaxed);
     if (observer_ != nullptr)
         observer_(observerContext_, BlockInfo{.samples = block.samples.data(),
                                               .frames = block.frames,
@@ -628,7 +640,11 @@ std::optional<std::string> SystemCore::StartOn(IAudioOutput& output, const Audio
     }
     const std::int64_t ticksPerSecond = TicksPerSecond();
     ++clockEpoch_;
-    handover_.Begin(stream.sampleRate, ticksPerSecond, stream.realTime);
+    handover_.Begin(stream.sampleRate, ticksPerSecond, stream.realTime, stream.ownClock);
+    paces_ = stream.realTime && stream.ownClock;
+    if (paces_)
+        paced_.Begin(stream.blockFrames);
+    pace_.store(1.0, std::memory_order_relaxed);
     waitedFrames_ = 0;
     waitIsShift_ = false;
     streamShifts_ = 0;

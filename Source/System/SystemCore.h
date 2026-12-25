@@ -9,6 +9,7 @@
 #include "Output/AudioStreamHandover.h"
 #include "PhantomAudio.h"
 #include "Support/ComApartment.h"
+#include "System/PacedSource.h"
 
 #include <atomic>
 #include <cstddef>
@@ -105,6 +106,9 @@ public:
 
     [[nodiscard]] std::uint64_t Clock() const noexcept;
     [[nodiscard]] std::uint32_t OutputLatencyFrames() const noexcept;
+    // Frames of the clock that one frame of the stream was worth in the block mixed last: 1 unless the stream plays
+    // by a device's clock, and then what that clock is off the system's by once it has settled.
+    [[nodiscard]] double ClockPace() const noexcept;
     // Goes up whenever the clock's relation to the system clock began anew: a stream started, or the clock stood
     // still to wait for its time.
     [[nodiscard]] std::uint64_t ClockEpoch() const noexcept { return clockEpoch_; }
@@ -198,6 +202,12 @@ private:
     std::vector<Sound> sounds_;
     std::vector<Playing> playing_;
     AudioStreamHandover handover_;
+    // The stream that plays goes by a clock of its own: the mixer is read through paced_, at the pace the handover
+    // gives. Set while no stream renders.
+    bool paces_{};
+    PacedSource paced_;
+    // The pace of the block mixed last, for whoever asks how the device's clock runs; written by the output's thread.
+    std::atomic<double> pace_{1.0};
     // Frames the changes of stream skipped, and frames of silence they waited, until Update writes them to the
     // records; written by the output's thread.
     std::atomic<std::uint64_t> handoverFrames_{};

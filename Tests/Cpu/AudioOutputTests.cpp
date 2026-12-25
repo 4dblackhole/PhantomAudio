@@ -89,7 +89,9 @@ namespace
     // is skipped and mixed.
     struct HandoverTimeline
     {
-        void Begin(const bool realTime = true) { handover.Begin(HandoverRate, HandoverTicksPerSecond, realTime); }
+        // A stream the system clock paces, or one that follows no clock. Streams with a clock of their own:
+        // ClockPaceTests.
+        void Begin(const bool realTime = true) { handover.Begin(HandoverRate, HandoverTicksPerSecond, realTime, false); }
 
         // `trueLatency` is what the device really takes when the block only guesses it.
         AudioStreamJoin Step(const std::int64_t ticks, const std::uint32_t frames, const std::uint32_t latencyFrames = 0,
@@ -372,8 +374,8 @@ namespace
         Check(all.skippedFrames + all.heldFrames == 0 && outlier.shifts == 0, "a single block that is off moves nothing");
         Check(outlier.line == outlierLine, "and the timeline stays where it was");
 
-        // A device whose clock is slower than the system's: the sound parts from the system clock by 4 ms in five
-        // minutes (13 parts in a million), or by forty times that. The line follows; nothing is made up for.
+        // A stream whose blocks part slowly from the system clock, by 4 ms in five minutes (13 parts in a million) or
+        // by forty times that, and that has no clock of its own to match: the line follows; nothing is made up for.
         for (const double partsPerMillion : {13.0, 500.0})
         {
             HandoverTimeline drifting;
