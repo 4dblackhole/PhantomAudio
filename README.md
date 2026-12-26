@@ -26,7 +26,9 @@ package/
 | Release | `/MT`, 전체 최적화(`/GL`) | 배포 |
 | QA | Release와 같다 | PhantomCore의 QA가 링크한다 |
 
-디버그 정보는 lib 안에 있다(`/Z7`). `/GL`로 만든 lib는 같은 컴파일러 판에서만 링크된다. 다른 폴더에 만들려면 `/p:PhantomAudioPackageDir=<폴더>\`를 준다.
+디버그 정보는 lib 안에 있다(`/Z7`). `/GL`로 만든 lib는 같은 컴파일러 판에서만 링크된다. 쓰는 프로그램은 `/LTCG`로 링크하고,
+Visual Studio의 기본값인 `/LTCG:incremental`은 쓰지 않는다(이유와 설정 예: `Directory.Build.targets`).
+다른 폴더에 만들려면 `/p:PhantomAudioPackageDir=<폴더>\`를 준다.
 
 ## 폴더
 
