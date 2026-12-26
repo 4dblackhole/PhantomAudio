@@ -294,22 +294,46 @@ namespace
         std::uint64_t streamFrames_{};
     };
 
+    // What a core starts with, and the devices as they are at that time.
+    struct Beginning
+    {
+        OutputKind output{OutputKind::Automatic};
+        // Why no device can be held alone.
+        std::optional<std::string> aloneRefused;
+        // The place in the list of the device the program asks for.
+        std::optional<int> device;
+        // A device of this name cannot be held alone.
+        std::string notAlone;
+    };
+
+    [[nodiscard]] SystemSettings SettingsOf(const Beginning& beginning)
+    {
+        SystemSettings settings;
+        settings.output = beginning.output;
+        settings.device = beginning.device;
+        settings.blockFrames = Block;
+        settings.limits.voices = 8;
+        return settings;
+    }
+
     // A core on steered devices with one long sound playing, so there is a timeline to keep.
     struct Stage
     {
         // `output` is what the core starts with; `aloneRefused` is why no device can be held alone at that time.
         explicit Stage(std::vector<std::string> names, const OutputKind output = OutputKind::Automatic,
                        std::optional<std::string> aloneRefused = std::nullopt)
+            : Stage(std::move(names), Beginning{.output = output, .aloneRefused = std::move(aloneRefused)})
+        {
+        }
+
+        Stage(std::vector<std::string> names, const Beginning& beginning)
         {
             world.Set(std::move(names));
             world.changed = false;
             world.core = &core;
-            world.aloneRefused = std::move(aloneRefused);
-            SystemSettings settings;
-            settings.output = output;
-            settings.blockFrames = Block;
-            settings.limits.voices = 8;
-            Expect(core.Start(settings), "start");
+            world.aloneRefused = beginning.aloneRefused;
+            world.notAlone = beginning.notAlone;
+            Expect(core.Start(SettingsOf(beginning)), "start");
             voice = PlayOn(core, hum);
             // The first wake fills the whole buffer, which is not how the others mix.
             Run(100);
@@ -772,6 +796,145 @@ namespace
         Require(HeldAlone(held, "Speakers"), "Asked for at the start, the device must be held alone.");
         Stage refused({"Speakers"}, OutputKind::WasapiExclusive, "Another program holds the device.");
         Require(SharedInItsPlace(refused, "Speakers") && refused.SoundLives(), "At the start too shared plays for a device that cannot be held.");
+    }
+
+    // Start with a device asked for (SystemSettings::device): the first stream opens on it. The default device is
+    // never opened on the way, which would cut whatever else plays there when the device is held alone.
+    void AChosenDeviceIsTheFirstToOpen()
+    {
+        for (const OutputKind kind : {OutputKind::Wasapi, OutputKind::WasapiExclusive})
+        {
+            const bool alone = kind == OutputKind::WasapiExclusive;
+            const std::string name = alone ? "held alone" : "shared";
+            Stage stage({"Speakers", "Headphones", "Monitor"}, Beginning{.output = kind, .device = 1});
+            Require(stage.world.opened == std::vector<std::string>{"Headphones"} && stage.world.openedKinds == std::vector<OutputKind>{kind},
+                    "Started on a chosen device (" + name + "), that device alone must have opened, once.");
+            Require(stage.world.requests.size() == 1 && stage.world.requests.front().deviceIndex == 1 && stage.world.closes == 0,
+                    "Nothing but the chosen device may be asked to open (" + name + ").");
+            Require(stage.Playing() == "Headphones" && stage.core.ActiveOutput() == kind, "The chosen device must play (" + name + ").");
+            Require(!alone || HeldAlone(stage, "Headphones"), "The chosen device must be held alone.");
+            const auto playingLines = std::ranges::count_if(stage.records, [](const std::string& line) { return line.find("playing on") != std::string::npos; });
+            Require(playingLines == 1 && stage.Recorded("playing on Headphones"), "The records must name the stream once (" + name + ").");
+            Require(!stage.Recorded("while the output changed") && !stage.Recorded("could not be held alone"),
+                    "One stream opened: nothing passed between two, and nothing stood in (" + name + ").");
+            // It is the chosen one: another default device changes nothing, and its place in the list is followed.
+            stage.world.Set({"Monitor", "Speakers", "Headphones"});
+            stage.Run(50);
+            Require(stage.Playing() == "Headphones" && stage.core.Stream().deviceIndex == 2 && stage.world.opened.size() == 1,
+                    "A device chosen at the start must stay when the default device changes (" + name + ").");
+            Require(stage.SoundLives(), "The sound must play on the chosen device (" + name + ").");
+        }
+
+        // The default device, asked for by its place: it opens once and is the chosen one from then on.
+        Stage pinned({"Speakers", "Headphones"}, Beginning{.output = OutputKind::WasapiExclusive, .device = 0});
+        Require(pinned.world.opened == std::vector<std::string>{"Speakers"} && HeldAlone(pinned, "Speakers"), "The default device asked for by place must open once.");
+        pinned.world.Set({"Headphones", "Speakers"});
+        pinned.Run(50);
+        Require(HeldAlone(pinned, "Speakers") && pinned.world.opened.size() == 1, "Asked for by place, the default device is the chosen one.");
+
+        // A chosen device that cannot be held alone: shared plays it, and the default device is still left alone.
+        Stage refused({"Speakers", "Headphones"},
+                      Beginning{.output = OutputKind::WasapiExclusive, .device = 1, .notAlone = "Headphones"});
+        Require(SharedInItsPlace(refused, "Headphones") && refused.world.opened == std::vector<std::string>{"Headphones"},
+                "Shared must play a chosen device that cannot be held alone, and nothing else may open.");
+        Require(std::ranges::all_of(refused.world.requests, [](const AudioOutputRequest& request) { return request.deviceIndex == 1; }),
+                "Every open must ask for the chosen device.");
+        Require(refused.Recorded("could not be held alone (The device takes no format alone.)"), "The records must say why the chosen device is not held alone.");
+        Stage forbidden({"Speakers", "Headphones"},
+                        Beginning{.output = OutputKind::WasapiExclusive, .aloneRefused = "The device's settings forbid it.", .device = 1});
+        Require(SharedInItsPlace(forbidden, "Headphones") && forbidden.world.opened == std::vector<std::string>{"Headphones"},
+                "With nothing to be held alone, shared must play the chosen device.");
+    }
+
+    // A world of steered devices and a core on it that has not started.
+    struct Unstarted
+    {
+        explicit Unstarted(std::vector<std::string> names)
+        {
+            world.Set(std::move(names));
+            world.changed = false;
+            world.core = &core;
+        }
+        Unstarted(const Unstarted&) = delete;
+        Unstarted& operator=(const Unstarted&) = delete;
+
+        // Starts, and requires that the core refuses with `reason` and holds nothing afterwards.
+        void RequireRefused(const Beginning& beginning, const std::string_view reason, const std::string& when)
+        {
+            const std::optional<std::string> failed = core.Start(SettingsOf(beginning));
+            Require(failed == reason, "A start " + when + " must be refused with \"" + std::string(reason) + "\", not " +
+                                          (failed ? "\"" + *failed + "\"" : std::string("started")) + ".");
+            Require(!core.Running() && world.held.empty(), "A core that did not start " + when + " runs nothing and holds no device.");
+            Require(core.Devices().empty() && core.ActiveOutput() == OutputKind::NoSound, "A core that did not start " + when + " has no stream.");
+        }
+
+        [[nodiscard]] bool AskedOnlyFor(const int device) const
+        {
+            return std::ranges::all_of(world.requests, [device](const AudioOutputRequest& request) { return request.deviceIndex == device; });
+        }
+
+        DeviceWorld world;
+        SystemCore core{[this](const OutputKind kind) -> std::unique_ptr<IAudioOutput> {
+            if (kind == OutputKind::Wasapi || kind == OutputKind::WasapiExclusive)
+                return std::make_unique<SteeredOutput>(world, kind);
+            return CreateAudioOutput(kind);
+        }};
+    };
+
+    // Start with a device asked for that is not in the list, or that does not open.
+    void AStartOnADeviceThatIsNotThereIsRefused()
+    {
+        for (const OutputKind kind : {OutputKind::Wasapi, OutputKind::WasapiExclusive})
+        {
+            const std::string name = kind == OutputKind::WasapiExclusive ? " (held alone)" : " (shared)";
+            Unstarted bare({"Speakers", "Headphones"});
+            // A place the list does not have.
+            bare.RequireRefused(Beginning{.output = kind, .device = 5}, "There is no output device 5.",
+                                "on a place past the list" + name);
+            bare.RequireRefused(Beginning{.output = kind, .device = -3}, "There is no output device -3.",
+                                "on a place before the list" + name);
+            // A device that does not open: the reason of the device asked for, and no other device was tried.
+            bare.world.requests.clear();
+            bare.world.opened.clear();
+            bare.world.broken = "Headphones";
+            bare.RequireRefused(Beginning{.output = kind, .device = 1}, "The device is broken.",
+                                "on a device that does not open" + name);
+            Require(bare.world.opened.empty() && !bare.world.requests.empty() && bare.AskedOnlyFor(1),
+                    "When the chosen device does not open, no other device may be opened" + name + ".");
+            // The same core starts once the device opens.
+            bare.world.broken.clear();
+            Expect(bare.core.Start(SettingsOf(Beginning{.output = kind, .device = 1})), "start after refusals");
+            Require(bare.world.opened == std::vector<std::string>{"Headphones"} && bare.core.ActiveOutput() == kind,
+                    "After refusals the chosen device must open, alone" + name + ".");
+
+            // No devices at all: the output's own reason, as without a device asked for.
+            Unstarted empty({});
+            empty.RequireRefused(Beginning{.output = kind, .device = 0}, "There is no device to open.",
+                                 "without devices" + name);
+        }
+
+        // An output without devices has none to choose from.
+        Unstarted silent({"Speakers"});
+        silent.RequireRefused(Beginning{.output = OutputKind::NoSound, .device = 0},
+                              "This output has no devices to choose from.", "on NoSound with a device asked for");
+        Require(silent.world.requests.empty(), "NoSound opens no device.");
+
+        // Stress: 40 starts on a chosen device, shared and held alone in turn, each shut down or started over.
+        Unstarted again({"Speakers", "Headphones", "Monitor"});
+        constexpr int Starts = 40;
+        for (int start = 0; start < Starts; ++start)
+        {
+            const OutputKind kind = start % 2 == 0 ? OutputKind::WasapiExclusive : OutputKind::Wasapi;
+            Expect(again.core.Start(SettingsOf(Beginning{.output = kind, .device = 2})), "start again");
+            Require(again.world.held == std::vector<std::string>{"Monitor"} && again.core.ActiveOutput() == kind, "One stream must hold the chosen device.");
+            if (start % 4 >= 2)
+                again.core.Shutdown();
+        }
+        again.core.Shutdown();
+        Require(again.world.opened.size() == Starts && again.world.closes == Starts && again.world.held.empty(),
+                "40 starts must open the chosen device 40 times and let go of it every time.");
+        Require(std::ranges::all_of(again.world.opened, [](const std::string& opened) { return opened == "Monitor"; }) && again.AskedOnlyFor(2),
+                "No start may open another device than the chosen one.");
     }
 
     void ADeviceHeldAloneThatIsLostIsNotTakenAgain()
@@ -1264,6 +1427,8 @@ int TestSystemDevices()
         ADeviceIsHeldAloneAndLetGo();
         TheDefaultDeviceIsFollowedAlone();
         SharedPlaysForADeviceThatCannotBeHeld();
+        AChosenDeviceIsTheFirstToOpen();
+        AStartOnADeviceThatIsNotThereIsRefused();
         ADeviceHeldAloneThatIsLostIsNotTakenAgain();
         ThePlayingRateIsKept();
         AKindWithoutAnOutputIsRefused();
