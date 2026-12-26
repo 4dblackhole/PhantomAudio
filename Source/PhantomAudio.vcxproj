@@ -64,7 +64,16 @@
     <ClCompile Include="Output\DevicelessAudioOutput.cpp" />
     <ClInclude Include="Output\Wasapi\DeviceSampleWriter.h" />
     <ClCompile Include="Output\Wasapi\DeviceSampleWriter.cpp" />
+    <ClInclude Include="Output\Wasapi\ExclusiveBufferTimeline.h" />
+    <ClCompile Include="Output\Wasapi\ExclusiveBufferTimeline.cpp" />
+    <ClInclude Include="Output\Wasapi\ExclusiveFormat.h" />
+    <ClCompile Include="Output\Wasapi\ExclusiveFormat.cpp" />
     <ClInclude Include="Output\Wasapi\SharedBufferTimeline.h" />
+    <ClInclude Include="Output\Wasapi\WasapiExclusiveOutput.h" />
+    <ClCompile Include="Output\Wasapi\WasapiExclusiveOutput.cpp" />
+    <ClInclude Include="Output\Wasapi\WasapiExclusiveStream.h" />
+    <ClCompile Include="Output\Wasapi\WasapiExclusiveStream.cpp" />
+    <ClInclude Include="Output\Wasapi\WasapiStreamSupport.h" />
     <ClCompile Include="Output\Wasapi\SharedBufferTimeline.cpp" />
     <ClInclude Include="Output\Wasapi\WasapiDevices.h" />
     <ClCompile Include="Output\Wasapi\WasapiDevices.cpp" />

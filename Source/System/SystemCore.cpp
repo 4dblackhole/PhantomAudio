@@ -1,6 +1,7 @@
 #include "System/SystemCore.h"
 
 #include "Output/AudioOutput.h"
+#include "Output/Wasapi/WasapiExclusiveOutput.h"
 #include "Output/Wasapi/WasapiSharedOutput.h"
 
 #include <algorithm>
@@ -46,13 +47,15 @@ namespace
 
     [[nodiscard]] bool HasDevices(const OutputKind kind) noexcept
     {
-        return kind == OutputKind::Wasapi || kind == OutputKind::Asio;
+        return kind == OutputKind::Wasapi || kind == OutputKind::WasapiExclusive || kind == OutputKind::Asio;
     }
 
     [[nodiscard]] std::string_view NameOf(const OutputKind kind) noexcept
     {
         if (kind == OutputKind::Wasapi)
             return "WASAPI";
+        if (kind == OutputKind::WasapiExclusive)
+            return "WASAPI exclusive";
         if (kind == OutputKind::Asio)
             return "ASIO";
         if (kind == OutputKind::NoSound)
@@ -126,6 +129,8 @@ std::unique_ptr<IAudioOutput> CreateAudioOutput(const OutputKind kind)
         return CreateNoSoundAudioOutput();
     if (kind == OutputKind::Wasapi)
         return std::make_unique<WasapiSharedOutput>();
+    if (kind == OutputKind::WasapiExclusive)
+        return std::make_unique<WasapiExclusiveOutput>();
     return nullptr;
 }
 
@@ -149,6 +154,8 @@ std::optional<std::string> SystemCore::Start(const SystemSettings& settings)
     mixer_ = std::make_unique<AudioMixer>(limits);
     playing_.assign(limits.voices, Playing{});
     requested_ = settings.output;
+    exclusiveHeld_ = true;
+    exclusiveLost_ = false;
     requestedRate_ = settings.sampleRate;
     blockFrames_ = settings.blockFrames;
     correctsDrift_.store(settings.correctsDrift, std::memory_order_relaxed);
@@ -268,10 +275,27 @@ void SystemCore::Recover(const std::string& reason)
     records_.push_back("audio: the output" + (device_.empty() ? std::string{} : " device " + device_) + " was lost (" + reason + ")");
     output_->Stop();
     ForgetChoiceIfGone();
-    if (const std::optional<std::string> failed = OpenAndStart(*output_, chosenDevice_, RateToKeep(), blockFrames_))
+    const bool alone = output_->Kind() == OutputKind::WasapiExclusive;
+    const std::optional<std::string> failed = alone ? LeaveLostDevice()
+                                                    : OpenAndStart(*output_, chosenDevice_, RateToKeep(), blockFrames_);
+    if (failed)
         StandIn(*failed);
     RefreshDevices();
     RecordStream();
+}
+
+std::optional<std::string> SystemCore::LeaveLostDevice()
+{
+    exclusiveLost_ = true;
+    output_->Close();
+    std::unique_ptr<IAudioOutput> shared = outputs_(OutputKind::Wasapi);
+    if (shared == nullptr)
+        return "The mixer backend has no " + std::string(NameOf(OutputKind::Wasapi)) + " output.";
+    if (std::optional<std::string> failed = OpenAndStart(*shared, chosenDevice_, RateToKeep(), blockFrames_))
+        return failed;
+    output_ = std::move(shared);
+    records_.push_back("audio: the device that was held alone is not taken again until the program asks; WASAPI shared plays");
+    return std::nullopt;
 }
 
 void SystemCore::FollowDevices()
@@ -292,7 +316,11 @@ void SystemCore::FollowDevices()
         records_.push_back("audio: the output devices changed, " + std::to_string(devices_.size()) + " devices; still playing on " + device_);
         return;
     }
-    if (const std::optional<std::string> failed = Reopen(RateToKeep(), blockFrames_))
+    // The output that is wanted goes to the device as a change by the program would (a device that cannot be held
+    // alone plays shared). One that stands in only follows: it tries nothing else by itself.
+    const std::optional<std::string> failed = PlaysWanted() ? Use(requested_, RateToKeep(), blockFrames_)
+                                                            : Reopen(RateToKeep(), blockFrames_);
+    if (failed)
         records_.push_back("audio: the output devices changed; " + wanted + " did not open (" + *failed + ")");
     RefreshDevices();
     RecordStream();
@@ -356,6 +384,8 @@ void SystemCore::RecordStream()
         return;
     std::string line = "audio: playing on " + device_ + " at " + std::to_string(stream_.sampleRate) + " Hz, blocks of " +
                        std::to_string(stream_.blockFrames) + " frames, a buffer of " + std::to_string(stream_.bufferFrames) + " frames";
+    if (output_->Kind() == OutputKind::WasapiExclusive)
+        line += ", held alone";
     const auto playing = std::ranges::find(devices_, device_, &AudioDeviceInfo::name);
     if (playing != devices_.end() && playing->sampleRate != stream_.sampleRate)
         line += " (the device runs at " + std::to_string(playing->sampleRate) + " Hz; the output converts)";
@@ -400,8 +430,10 @@ std::optional<std::string> SystemCore::SetOutput(const OutputKind kind)
 {
     if (mixer_ == nullptr)
         return std::string(SystemStoppedMessage);
+    // The program asks: a device that was lost may be held alone again.
+    exclusiveLost_ = false;
     // The kind that plays already (Automatic and the output it stands for are one) is only noted as the request.
-    if (Resolve(kind) == active_ && waiting_ == nullptr)
+    if (KindToOpen(kind) == active_ && waiting_ == nullptr)
     {
         requested_ = kind;
         return std::nullopt;
@@ -413,6 +445,21 @@ std::optional<std::string> SystemCore::SetOutput(const OutputKind kind)
     RefreshDevices();
     RecordStream();
     return std::nullopt;
+}
+
+std::optional<std::string> SystemCore::SetExclusiveHeld(const bool held)
+{
+    if (mixer_ == nullptr)
+        return std::string(SystemStoppedMessage);
+    exclusiveHeld_ = held;
+    if (held)
+        exclusiveLost_ = false;
+    if (Resolve(requested_) != OutputKind::WasapiExclusive || PlaysWanted())
+        return std::nullopt;
+    std::optional<std::string> failed = Use(requested_, RateToKeep(), blockFrames_);
+    RefreshDevices();
+    RecordStream();
+    return failed;
 }
 
 const std::vector<AudioDeviceInfo>& SystemCore::Devices() const noexcept
@@ -431,8 +478,8 @@ std::optional<std::string> SystemCore::FollowDefaultDevice()
     const bool plays = DeviceOutput() == output_.get() && !devices_.empty() && devices_.front().name == device_;
     if (plays)
         return std::nullopt;
-    std::optional<std::string> failed = waiting_ != nullptr ? Use(requested_, RateToKeep(), blockFrames_)
-                                                            : Reopen(RateToKeep(), blockFrames_);
+    exclusiveLost_ = false;
+    std::optional<std::string> failed = Use(requested_, RateToKeep(), blockFrames_);
     if (failed)
         chosenDevice_ = std::move(previous);
     RefreshDevices();
@@ -456,8 +503,8 @@ std::optional<std::string> SystemCore::SetDevice(const int deviceIndex)
         return std::nullopt;
     }
     std::optional<std::string> previous = std::exchange(chosenDevice_, std::move(name));
-    std::optional<std::string> failed = waiting_ != nullptr ? Use(requested_, RateToKeep(), blockFrames_)
-                                                            : Reopen(RateToKeep(), blockFrames_);
+    exclusiveLost_ = false;
+    std::optional<std::string> failed = Use(requested_, RateToKeep(), blockFrames_);
     if (failed)
         chosenDevice_ = std::move(previous);
     RefreshDevices();
@@ -591,17 +638,87 @@ void SystemCore::Render(const AudioOutputBlock& block) noexcept
                                               .clockMoved = mixer.Clock() != clockBefore});
 }
 
+OutputKind SystemCore::KindToOpen(const OutputKind requested) const noexcept
+{
+    const OutputKind kind = Resolve(requested);
+    const bool letGo = !exclusiveHeld_ || exclusiveLost_;
+    return kind == OutputKind::WasapiExclusive && letGo ? OutputKind::Wasapi : kind;
+}
+
+bool SystemCore::PlaysWanted() const noexcept
+{
+    return output_ != nullptr && output_->Kind() == KindToOpen(requested_);
+}
+
+void SystemCore::RecordSharedStandIn(const std::string& reason)
+{
+    records_.push_back("audio: the device could not be held alone (" + reason + "); WASAPI shared plays in its place");
+}
+
 std::optional<std::string> SystemCore::Use(const OutputKind requested, const std::optional<int> sampleRate,
                                                   const std::uint32_t blockFrames)
 {
-    const OutputKind kind = Resolve(requested);
+    const OutputKind kind = KindToOpen(requested);
+    const bool alone = kind == OutputKind::WasapiExclusive;
     if (output_ != nullptr && output_->Kind() == kind)
     {
         // The program asks for the kind that stands in: nothing waits for a device any longer.
         waiting_.reset();
-        return Reopen(sampleRate, blockFrames);
+        std::optional<std::string> failed = Reopen(sampleRate, blockFrames);
+        // The device that is held alone does not do what is asked and plays as before: WASAPI shared does it.
+        const bool stillAlone = alone && output_ != nullptr && output_->Kind() == kind;
+        if (!failed || !stillAlone)
+            return failed;
+        if (Swap(OutputKind::Wasapi, sampleRate, blockFrames))
+            return failed;
+        RecordSharedStandIn(*failed);
+        return std::nullopt;
     }
+    if (output_ != nullptr && HasDevices(output_->Kind()) && HasDevices(kind))
+        return Swap(kind, sampleRate, blockFrames);
 
+    // Nothing that is heard plays (NoSound, or nothing at all).
+    std::optional<std::string> failed = Bring(kind, sampleRate, blockFrames);
+    if (!failed || !alone)
+        return failed;
+    if (Bring(OutputKind::Wasapi, sampleRate, blockFrames))
+        return failed;
+    RecordSharedStandIn(*failed);
+    return std::nullopt;
+}
+
+std::optional<std::string> SystemCore::Swap(const OutputKind kind, const std::optional<int> sampleRate,
+                                                   const std::uint32_t blockFrames)
+{
+    std::unique_ptr<IAudioOutput> next = outputs_(kind);
+    if (next == nullptr)
+        return "The mixer backend has no " + std::string(NameOf(kind)) + " output.";
+    const std::optional<std::string> played = device_.empty() ? std::nullopt : std::optional<std::string>(device_);
+    const int rateThatPlayed = stream_.sampleRate;
+    output_->Stop();
+    output_->Close();
+    std::optional<std::string> failed = OpenAndStart(*next, chosenDevice_, sampleRate, blockFrames);
+    if (!failed)
+    {
+        output_ = std::move(next);
+        waiting_.reset();
+        return std::nullopt;
+    }
+    // The device could not be held alone: the shared output that just let go of it plays what was asked.
+    const bool fromShared = kind == OutputKind::WasapiExclusive && output_->Kind() == OutputKind::Wasapi;
+    if (fromShared && !OpenAndStart(*output_, chosenDevice_, sampleRate, blockFrames))
+    {
+        RecordSharedStandIn(*failed);
+        return std::nullopt;
+    }
+    if (const std::optional<std::string> goneToo = OpenAndStart(*output_, played, rateThatPlayed, blockFrames_))
+        StandIn(*goneToo);
+    return failed;
+}
+
+std::optional<std::string> SystemCore::Bring(const OutputKind kind, const std::optional<int> sampleRate,
+                                                    const std::uint32_t blockFrames)
+{
     const bool waited = waiting_ != nullptr && waiting_->Kind() == kind;
     std::unique_ptr<IAudioOutput> next = waited ? std::move(waiting_) : outputs_(kind);
     if (next == nullptr)
@@ -660,8 +777,10 @@ std::optional<std::string> SystemCore::Reopen(const std::optional<int> sampleRat
 
 std::optional<std::string> SystemCore::Apply(const std::optional<int> sampleRate, const std::uint32_t blockFrames)
 {
-    if (waiting_ != nullptr && !Use(requested_, sampleRate, blockFrames))
-        return std::nullopt;
+    const bool stoodIn = !PlaysWanted();
+    std::optional<std::string> failed = Use(requested_, sampleRate, blockFrames);
+    if (!failed || !stoodIn)
+        return failed;
     return Reopen(sampleRate, blockFrames);
 }
 
