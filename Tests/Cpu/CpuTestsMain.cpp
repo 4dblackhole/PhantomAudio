@@ -2,6 +2,7 @@
 #include "AudioOutputTests.h"
 #include "ClockPaceTests.h"
 #include "DeviceSampleWriterTests.h"
+#include "ExclusiveOutputTests.h"
 #include "PcmWindowTests.h"
 #include "SharedBufferTimelineTests.h"
 #include "TestTable.h"
@@ -27,6 +28,7 @@ int main(const int argc, const char* const* const argv)
         NamedTest{"contract-failure", &TestContractFailure},
         NamedTest{"device-sample-writer", &TestDeviceSampleWriter},
         NamedTest{"effects", &TestEffects},
+        NamedTest{"exclusive-output", &TestExclusiveOutput},
         NamedTest{"mixer", &TestAudioMixer},
         NamedTest{"mixer-stress", &TestAudioMixerStress},
         NamedTest{"outputs", &TestAudioOutputs},
