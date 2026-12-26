@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Imported at the end of every project of this repository, after Visual Studio's defaults. MSBuild takes the nearest
+     file of this name above a project, so without one the library, as a submodule, would take its parent's. -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Whole-program links use /LTCG, not Visual Studio's default /LTCG:incremental: the incremental linker reads its last
+       result (.iobj, .ipdb) and stops with LNK1103 after a function is added, though every object file is good. -->
+  <ItemDefinitionGroup Condition="'$(WholeProgramOptimization)' == 'true'">
+    <Link>
+      <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
+    </Link>
+  </ItemDefinitionGroup>
+</Project>
