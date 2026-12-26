@@ -127,9 +127,11 @@ struct StreamInfo
 // ---- The clock -----------------------------------------------------------------------------------------------------
 
 // The clock counts the frames mixed since the System began, at the stream's rate. It does not start over when the
-// device or the stream changes: the sound of clock value C is heard at the same time on the system clock whichever
-// stream plays it. To keep that, the clock skips frames when a stream is late and stands still, playing silence, when
-// a stream is early.
+// device or the stream changes: clock value C is mixed at the same time on the system clock whichever stream plays it.
+// To keep that, the clock skips the frames nobody mixed while a stream was opened or a device stood still, and stands
+// still, playing silence, when a stream asks for frames before their time. How long the device takes to play them
+// (OutputLatencyFrames) may change with the device, the buffer or while a stream plays; nothing makes up for that. A sound
+// that starts at once and one that was scheduled by the clock are heard that much later alike, so they stay together.
 //
 // The clock starts at 0 again only when the mixer's rate changes, for a clock value counts frames at that rate:
 // - SetSampleRate to another rate than the mixer's, also while voices are live;

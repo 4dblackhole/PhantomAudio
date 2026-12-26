@@ -189,13 +189,15 @@ private:
     void RefreshDevices();
     // Notes in the records what plays now.
     void RecordStream();
-    // Notes in the records what the output's thread made up for because the device moved the sound while the stream
-    // played. Returns the frames the timeline waited.
+    // Notes in the records what the output's thread made up for because the device took too few or too many frames
+    // while the stream played. Returns the frames the timeline waited.
     [[nodiscard]] std::uint64_t RecordShifts();
     // Notes in the records how often the output ran out since the last note.
     void RecordStandstills();
     // Notes in the records how often the sound was moved back to its time: at the first on a stream, then once a minute.
     void RecordSlips();
+    // Notes in the records that the device's latency changed: at the first on a stream, then every ten seconds.
+    void RecordLatencyChanges();
     // The output whose devices the program sees: the one in use, or the waiting one. Null without a device output.
     [[nodiscard]] IAudioOutput* DeviceOutput() const noexcept;
     // The rate a stream that takes over the timeline is asked for: the mixer's while a voice is live.
@@ -235,8 +237,8 @@ private:
     // and set anew while no stream renders.
     std::uint64_t waitedFrames_{};
     bool waitIsShift_{};
-    // How often the device moved the sound while the stream played and by how many frames the timeline skipped and
-    // waited for it, until Update writes them to the records; written by the output's thread.
+    // How often the device took too few or too many frames while the stream played and by how many frames the timeline
+    // skipped and waited for it, until Update writes them to the records; written by the output's thread.
     std::atomic<std::uint64_t> shifts_{};
     std::atomic<std::uint64_t> shiftSkippedFrames_{};
     std::atomic<std::uint64_t> shiftHeldFrames_{};
@@ -259,6 +261,12 @@ private:
     std::atomic<std::uint64_t> slippedFrames_{};
     // QPC time of the last note of them in the records; none on this stream yet.
     std::optional<std::int64_t> slipRecordTicks_;
+    // How often the device's latency changed since the last note, and by how many frames in all; written by the
+    // output's thread.
+    std::atomic<std::uint64_t> latencyChanges_{};
+    std::atomic<std::int64_t> latencyChangedFrames_{};
+    // QPC time of the last note of them in the records; none on this stream yet.
+    std::optional<std::int64_t> latencyRecordTicks_;
     // The output that plays; null only when not even NoSound opened.
     std::unique_ptr<IAudioOutput> output_;
     // The device output while NoSound stands in for it: closed, kept for its device list and its notifications.

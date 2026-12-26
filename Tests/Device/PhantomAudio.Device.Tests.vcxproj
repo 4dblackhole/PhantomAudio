@@ -47,6 +47,8 @@
     <ClCompile Include="DefaultDeviceTests.cpp" />
     <ClCompile Include="DeviceClockTests.cpp" />
     <ClCompile Include="SystemDeviceTests.cpp" />
+    <ClInclude Include="MixedBlocks.h" />
+    <ClInclude Include="PeriodicOutput.h" />
     <ClInclude Include="SystemDeviceTests.h" />
     <ClCompile Include="SystemOnDeviceTests.cpp" />
     <ClCompile Include="WasapiOutputTests.cpp" />
