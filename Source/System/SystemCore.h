@@ -171,6 +171,11 @@ private:
     // The output's thread: mixes the block, then tells the observer of it.
     void Render(const AudioOutputBlock& block) noexcept override;
 
+    // Start with a device asked for, before anything opens: finds the device at that place in the list of the output
+    // that is about to open and makes it the chosen one, so the first stream opens on it. The default device is not
+    // opened on the way: held alone, that would cut whatever else plays there. The output that gave the list waits
+    // for Bring. A place the list does not have chooses nothing.
+    void ChooseForStart(int deviceIndex);
     // The kind of output a request opens now: the device is held alone only while the program holds it and it was
     // not lost.
     [[nodiscard]] OutputKind KindToOpen(OutputKind requested) const noexcept;
