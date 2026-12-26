@@ -126,7 +126,8 @@
 | `audio: the output devices changed, N devices; still playing on <장치>` | 목록만 바뀜 |
 | `audio: no output opened (<이유>); the sound is mixed unheard until one does` | NoSound가 대신함 |
 | `audio: the output had nothing to play N times; M frames were skipped on the timeline` | 출력이 `skippedFrames`를 알림. 1초에 한 줄까지 |
-| `audio: … frames passed while the output changed; the timeline moved on by them` | 새 stream이 늦어 건너뜀 |
+| `audio: … frames passed while the output changed; the timeline moved on by them` | 출력이 바뀌는 동안 섞지 못한 만큼 건너뜀 |
 | `audio: the new output was … frames early; it played silence while the timeline waited` | 새 stream이 일러 기다림. 기다림이 끝난 뒤 한 줄 |
-| `audio: the output began to play … frames later; the timeline skipped them (N shifts on this stream)` | 재생 중에 소리가 늦게 옮겨 가 건너뜀. N은 이 stream에서 맞춘 횟수 |
-| `audio: the output began to play … frames earlier; it played silence while the timeline waited (N shifts on this stream)` | 재생 중에 소리가 이르게 옮겨 가 기다림 |
+| `audio: the output took … frames too few while it played; the timeline skipped them (N shifts on this stream)` | 재생 중에 장치가 흐른 시간보다 덜 가져가 건너뜀. N은 이 stream에서 맞춘 횟수 |
+| `audio: the output took … frames too many while it played; it played silence while the timeline waited (N shifts on this stream)` | 재생 중에 장치가 흐른 시간보다 더 가져가 기다림 |
+| `audio: the device's latency changed N times, by … frames in all; everything is heard that much later (earlier when negative)` | 재생 중에 장치의 지연이 바뀜. 맞추지 않는다. 처음 한 번, 그 뒤 10초에 한 줄까지 |

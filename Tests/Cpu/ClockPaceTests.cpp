@@ -76,7 +76,7 @@ namespace
     {
         explicit PacedTimeline(const double off, const bool ownClock = true) : device{off}
         {
-            handover.Begin(Rate, TicksPerSecond, true, ownClock);
+            handover.Begin(Rate, TicksPerSecond, true, ownClock, BlockFrames, BlockFrames);
         }
 
         // One block of the device. `lateTicks` is how much after its time it is asked for, and `moreLatency` what the
@@ -110,6 +110,8 @@ namespace
             // Where the timeline's frame 0 is heard, in frames of system time, by this block.
             line = device.SystemFrames(static_cast<double>(deviceFrames + DeviceLatency + moreLatency + join.heldFrames)) - played;
             played += static_cast<double>(BlockFrames - join.heldFrames) * join.pace;
+            mixed = device.SystemFrames(static_cast<double>(deviceFrames)) + static_cast<double>(lateTicks) * Rate / TicksPerSecond - played;
+            latencyMoved += join.latencyFrames;
             deviceFrames += BlockFrames;
         }
 
@@ -144,6 +146,9 @@ namespace
         double played{};
         std::uint64_t deviceFrames{};
         double line{};
+        // The system time less the clock as the block left it: when the timeline is mixed.
+        double mixed{};
+        std::int64_t latencyMoved{};
         double pace{1.0};
         double lowestPace{1.0};
         double highestPace{1.0};
@@ -226,27 +231,63 @@ namespace
         Check(uneven.highestPace - uneven.lowestPace < 200e-6, "the pace keeps within a ten-thousandth of the device's clock (a sixth of a cent)");
     }
 
+    [[nodiscard]] std::string Ppm(const double partsPerMillion)
+    {
+        return " (" + std::to_string(static_cast<int>(partsPerMillion)) + " ppm)";
+    }
+
     void TestShiftOnAMatchedDevice()
     {
-        // The device takes 10 ms longer in the middle of a stream whose clock is being matched: that is a shift, made
-        // up for at once by a cut, and what was learned of the clock stays.
+        // In the middle of a stream whose clock is being matched the device does not take 10 ms of frames: made up for at
+        // once by a cut, and what was learned of the clock stays.
+        constexpr std::int64_t TenMilliseconds = TicksPerSecond / 100;
         PacedTimeline timeline(100.0 / 1e6);
         const double reference = timeline.Adopt();
         static_cast<void>(timeline.Play(60, reference));
         const double learned = timeline.pace;
-        for (int block = 0; block < BlocksPerSecond; ++block)
-            timeline.Step(0, 480);
-        Check(timeline.shifts == 1 && timeline.skipped > 440 && timeline.skipped < 520,
-              "a device that moves by 10 ms is answered by one cut (" + std::to_string(timeline.skipped) + " frames skipped)");
+        const double mixed = timeline.mixed;
+        static_cast<void>(timeline.Play(1, reference, [](int) { return TenMilliseconds; }));
+        Check(timeline.shifts == 1 && timeline.skipped > 470 && timeline.skipped < 490,
+              "10 ms that the device did not take are answered by one cut (" + std::to_string(timeline.skipped) + " frames skipped)");
         Check(std::abs(timeline.pace - learned) < 20e-6, "and the pace is what it was (" + std::to_string(PartsPerMillion(timeline.pace)) + " ppm)");
-        double furthest = 0.0;
-        for (int block = 0; block < 60 * BlocksPerSecond; ++block)
-        {
-            timeline.Step(0, 480);
-            furthest = std::max(furthest, std::abs(timeline.line - reference));
-        }
-        Check(furthest < 0.3 * FramesPerMillisecond && timeline.shifts == 1,
-              "the timeline is heard where it was heard before the device moved (" + std::to_string(furthest / FramesPerMillisecond) + " ms)");
+        static_cast<void>(timeline.Play(60, reference, [](int) { return TenMilliseconds; }));
+        Check(std::abs(timeline.mixed - mixed) < 0.3 * FramesPerMillisecond && timeline.shifts == 1, "the timeline is mixed when it was before");
+
+        // The device takes 13.7 ms longer or shorter again and again, half of the times with 5.8 ms it did not take: the
+        // latency is taken as it is, the timeline is mixed when it was, and neither the pace nor the correction of the
+        // drift brings the latency back.
+        constexpr std::uint32_t Longer = 657;
+        constexpr std::int64_t NotTaken = 58 * TicksPerSecond / 10000;
+        for (const double partsPerMillion : {0.0, 100.0, -100.0, 950.0, -950.0})
+            for (const bool loses : {false, true})
+                for (const bool corrects : {false, true})
+                {
+                    PacedTimeline changing(partsPerMillion / 1e6);
+                    changing.handover.CorrectDrift(corrects);
+                    static_cast<void>(changing.Play(60, 0.0));
+                    const double before = changing.mixed;
+                    const double pace = changing.pace;
+                    const int shifts = changing.shifts;
+                    double furthest = 0.0;
+                    for (int change = 0; change < 60; ++change)
+                    {
+                        const bool longer = change % 2 == 0;
+                        for (int block = 0; block < 8 * BlocksPerSecond; ++block)
+                        {
+                            changing.Step(longer && loses ? NotTaken : 0, longer ? Longer : 0);
+                            // A change is found within three quarters of a second.
+                            if (block > BlocksPerSecond * 3 / 4)
+                                furthest = std::max(furthest, std::abs(changing.mixed - before));
+                        }
+                        Check(std::abs(changing.latencyMoved - (longer ? Longer : 0)) <= 24, "every change of the latency is noted" + Ppm(partsPerMillion));
+                    }
+                    const std::string name = Ppm(partsPerMillion) + (loses ? " with frames not taken" : "") + (corrects ? ", corrected" : "");
+                    std::cout << "13.7 ms longer and back, 60 times" << name << ": mixed within " << furthest / FramesPerMillisecond
+                              << " ms of its time, " << changing.shifts - shifts << " cuts, pace " << PartsPerMillion(changing.pace) << " ppm\n";
+                    Check(furthest < 0.5 * FramesPerMillisecond, "however often the latency changes the timeline is mixed when it was" + name);
+                    Check(changing.shifts - shifts == (loses ? 60 : 0), "only frames that were not taken are cut for" + name);
+                    Check(std::abs(changing.pace - pace) < 60e-6 && changing.slips == 0, "and the pace stays the device's clock" + name);
+                }
     }
 
     void TestClocksBeyondTheLimit()
@@ -286,11 +327,6 @@ namespace
         std::cout << "a device clock 4000 ppm off: " << farAtFirst << " cuts in the first minute, " << far.shifts - farAtFirst << " in the second\n";
         Check(farAtFirst <= 12 && far.shifts == farAtFirst, "a clock far beyond the limit is not cut again and again");
         Check(far.highestPace <= 1.0 + ClockPaceLoop::Limit, "and its pace stays at the limit");
-    }
-
-    [[nodiscard]] std::string Ppm(const double partsPerMillion)
-    {
-        return " (" + std::to_string(static_cast<int>(partsPerMillion)) + " ppm)";
     }
 
     // Blocks asked for up to a millisecond late, unevenly.
@@ -358,6 +394,27 @@ namespace
             Check(std::abs(std::abs(PartsPerMillion(corrected.pace)) - 1000.0) < 1e-6, "while the pace stays at its limit" + Ppm(partsPerMillion));
         }
 
+        // The latency changes on the way, by little or much: taken as it is, and the sound is mixed at its time again.
+        for (const std::uint32_t longer : {48U, 90U, 379U, 657U})
+            for (const double partsPerMillion : {1500.0, -1500.0})
+            {
+                PacedTimeline changing(partsPerMillion / 1e6);
+                changing.handover.CorrectDrift(true);
+                static_cast<void>(changing.Play(60, 0.0));
+                const double before = changing.mixed;
+                double furthest = 0.0;
+                for (int block = 0; block < 600 * BlocksPerSecond; ++block)
+                {
+                    const int second = block / BlocksPerSecond;
+                    changing.Step(0, second / 10 % 2 == 0 ? longer : 0);
+                    if (second % 10 != 0)
+                        furthest = std::max(furthest, std::abs(changing.mixed - before));
+                }
+                std::cout << "corrected at " << partsPerMillion << " ppm, " << longer << " frames longer and back, 60 times: mixed within "
+                          << furthest / FramesPerMillisecond << " ms of its time, " << changing.shifts << " cuts\n";
+                Check(furthest < 1.5 * FramesPerMillisecond, "a latency that changes does not lead a corrected sound away" + Ppm(partsPerMillion));
+            }
+
         // Unevenly timed blocks: moved less often and by more, and still nothing adds up.
         PacedTimeline uneven(3000.0 / 1e6);
         uneven.handover.CorrectDrift(true);
@@ -407,7 +464,7 @@ namespace
             const double now = changed.device.SystemFrames(static_cast<double>(changed.deviceFrames));
             changed.device.off = partsPerMillion / 1e6;
             changed.deviceFrames = static_cast<std::uint64_t>(std::ceil(now * (1.0 + changed.device.off)));
-            changed.handover.Begin(Rate, TicksPerSecond, true, true);
+            changed.handover.Begin(Rate, TicksPerSecond, true, true, BlockFrames, BlockFrames);
             static_cast<void>(changed.Play(60, before));
             const int slipsBefore = changed.slips;
             const double off = changed.Play(60, before) / FramesPerMillisecond;
