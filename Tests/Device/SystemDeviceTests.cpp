@@ -481,6 +481,8 @@ namespace
         const std::uint64_t before = stage.core.Clock();
         Expect(stage.core.FollowDefaultDevice(), "let go of Headphones");
         Require(stage.Playing() == "Speakers", "The default device must play once the choice is let go, not " + stage.Playing() + ".");
+        // The new stream has mixed nothing yet: the clock is looked at after it played for a moment.
+        stage.Run(50);
         stage.RequireTimeline(before, "when the choice is let go");
         stage.RequireHeardAsBefore("the choice was let go");
         stage.world.Set({"Monitor", "Speakers", "Headphones"});
@@ -523,6 +525,7 @@ namespace
         Expect(stage.core.SetBlockFrames(0), "the output's own block again");
         Expect(stage.core.SetDevice(1), "another device");
         Require(stage.core.Stream().blockFrames == own.ownBlockFrames, "The output's own block must be asked for on the next device too.");
+        stage.Run(50);
         stage.RequireTimeline(before, "through the changes of the block");
         stage.RequireHeardAsBefore("the block changed to the output's own and back");
     }
