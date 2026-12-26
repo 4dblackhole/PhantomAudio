@@ -138,6 +138,10 @@ namespace
         int deviceRate{};
         std::uint32_t periodFrames{};
         std::uint32_t periodStep{1};
+        // The normal period, and the shortest one the small buffer takes: the normal one again when the device has
+        // no small buffer or this stream cannot use it (its rate is converted).
+        std::uint32_t normalFrames{};
+        std::uint32_t leastFrames{};
     };
 
     // Empty when the device cannot do it: the normal buffer is opened instead.
@@ -167,7 +171,7 @@ namespace
         if (FAILED(client->InitializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, period, opened->format.get(),
                                                        nullptr)))
             return std::nullopt;
-        return InitializedClient{std::move(opened->client), std::move(opened->format), rate, period, step};
+        return InitializedClient{std::move(opened->client), std::move(opened->format), rate, period, step, normal, least};
     }
 
     [[nodiscard]] std::variant<InitializedClient, std::string> OpenNormalBuffer(IMMDevice& device,
@@ -184,19 +188,25 @@ namespace
             return WasapiFailure("read the audio device's period", result);
         auto period = static_cast<UINT32>((normalPeriod * deviceRate + TimeUnitsPerSecond / 2) / TimeUnitsPerSecond);
         UINT32 step = 1;
+        // Stays the normal period when the device has no small buffer.
+        UINT32 least = period;
         ComPtr<IAudioClient3> periods;
         if (SUCCEEDED(client.As(&periods)))
         {
             UINT32 normal{};
-            UINT32 least{};
+            UINT32 shortest{};
             UINT32 most{};
-            if (FAILED(periods->GetSharedModeEnginePeriod(format.get(), &normal, &step, &least, &most)) || step == 0)
+            if (FAILED(periods->GetSharedModeEnginePeriod(format.get(), &normal, &step, &shortest, &most)) || step == 0)
                 step = 1;
+            else
+                least = std::min(shortest, period);
         }
 
         DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
         if (sampleRate && *sampleRate != deviceRate)
         {
+            // The small buffer takes no conversion.
+            least = period;
             flags |= AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
             format->nSamplesPerSec = static_cast<DWORD>(*sampleRate);
             format->nAvgBytesPerSec = format->nSamplesPerSec * format->nBlockAlign;
@@ -206,7 +216,7 @@ namespace
                 client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, format.get(), nullptr);
             FAILED(result))
             return WasapiFailure("open the audio stream", result);
-        return InitializedClient{std::move(client), std::move(format), deviceRate, period, step};
+        return InitializedClient{std::move(client), std::move(format), deviceRate, period, step, period, least};
     }
 
     // The period the engine runs at now, which another program's small buffer may have made shorter than the one this
@@ -231,6 +241,16 @@ namespace
         const auto rate = static_cast<std::uint64_t>(deviceRate);
         return static_cast<std::uint32_t>((scaled + rate - 1) / rate);
     }
+
+    // The lengths that open as asked for: every period of the small buffer and the normal one. Without a small
+    // buffer `leastFrames` is the normal period, which leaves that one.
+    [[nodiscard]] AudioBlockLengths BlockLengthsOf(const InitializedClient& opened, const int streamRate) noexcept
+    {
+        if (opened.leastFrames >= opened.normalFrames)
+            return AudioBlockLengths::Only(StreamFrames(opened.normalFrames, streamRate, opened.deviceRate));
+        // The small buffer plays at the device's own rate, so these are frames of the stream as well.
+        return AudioBlockLengths{opened.leastFrames, opened.normalFrames, opened.periodStep};
+    }
 }
 
 std::variant<std::unique_ptr<WasapiSharedStream>, std::string> WasapiSharedStream::Open(
@@ -254,7 +274,9 @@ std::variant<std::unique_ptr<WasapiSharedStream>, std::string> WasapiSharedStrea
     Parts parts{.writer = DeviceSampleWriter(*samples),
                 .period = {CounterFrequency(), streamRate, opened->deviceRate, CurrentPeriod(*opened),
                            opened->periodStep},
-                .blockFrames = StreamFrames(opened->periodFrames, streamRate, opened->deviceRate)};
+                .blockFrames = StreamFrames(opened->periodFrames, streamRate, opened->deviceRate),
+                .ownBlockFrames = StreamFrames(opened->normalFrames, streamRate, opened->deviceRate),
+                .blockLengths = BlockLengthsOf(*opened, streamRate)};
 
     // The wait that sees a tick takes it; a stop holds until the next Start.
     parts.tick.Reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));

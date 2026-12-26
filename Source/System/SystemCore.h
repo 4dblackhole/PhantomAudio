@@ -39,6 +39,7 @@ struct SystemSettings
     OutputKind output{OutputKind::Automatic};
     std::optional<int> device;
     std::optional<int> sampleRate;
+    // 0: the output's own block (AudioOutputRequest::blockFrames).
     std::uint32_t blockFrames{256};
     bool correctsDrift{};
     Limits limits;
@@ -100,6 +101,9 @@ public:
     // The devices of the output in use, or of the one that waits while NoSound stands in; empty without one.
     [[nodiscard]] const std::vector<AudioDeviceInfo>& Devices() const noexcept;
     [[nodiscard]] std::optional<std::string> SetDevice(int deviceIndex);
+    // Lets go of the chosen device: the system's default plays and is followed again. When the default cannot be
+    // opened the chosen one stays.
+    [[nodiscard]] std::optional<std::string> FollowDefaultDevice();
     [[nodiscard]] std::optional<int> RequestedSampleRate() const noexcept;
     // The stream that plays; all zero when not even NoSound opened.
     [[nodiscard]] const AudioOutputStream& Stream() const noexcept;

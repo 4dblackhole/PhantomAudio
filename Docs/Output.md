@@ -110,6 +110,15 @@ NoSound는 버퍼를 가진 장치처럼 군다(`AudioOutputPacer`). 깰 때마�
 | 작은 버퍼를 드라이버가 못 하거나, 주파수 변환이 필요함 | 기본 버퍼 |
 
 - 실제로 연 값은 `AudioOutputStream`이 알려 준다. 작은 버퍼로 열렸는지는 `blockFrames`로 안다.
+- 요청한 대로 열리는 길이도 `AudioOutputStream`이 알려 준다. `ownBlockFrames`는 요청이 0일 때 여는 블록(기본 버퍼의 주기)이고,
+  `blockLengths`는 그대로 열리는 길이다: `least`부터 `step`씩 `most`까지. 더 짧으면 `least`, 사이의 값이면 바로 위의 것,
+  `most`보다 길면 `ownBlockFrames`가 열린다. 장치가 알려 주는 값이고(`GetSharedModeEnginePeriod`) 지금 연 블록과 상관없다.
+
+| 출력 | `ownBlockFrames` | `blockLengths` |
+| --- | --- | --- |
+| WASAPI 공유, 작은 버퍼가 있음 | 기본 주기 | 드라이버의 가장 짧은 주기부터 주기 간격으로 기본 주기까지 |
+| WASAPI 공유, 작은 버퍼가 없거나 주파수를 변환함 | 기본 주기 | 기본 주기 하나 |
+| `NoSound`, `Offline` | 자기 기본 블록 | 1부터 아무 길이나 |
 - `sampleRate`가 비면 장치의 주파수로 연다. 다른 값을 주면 그 주파수로 열고 Windows가 변환한다. 작은 버퍼는 변환을 받지 않는다.
 
 ### 스레드

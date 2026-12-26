@@ -118,7 +118,11 @@ StreamInfo System::Stream() const noexcept
                       .sampleRate = stream.sampleRate,
                       .blockFrames = stream.blockFrames,
                       .bufferFrames = stream.bufferFrames,
-                      .realTime = stream.realTime};
+                      .realTime = stream.realTime,
+                      .deviceBlockFrames = stream.ownBlockFrames,
+                      .leastBlockFrames = stream.blockLengths.least,
+                      .mostBlockFrames = stream.blockLengths.most,
+                      .blockStepFrames = stream.blockLengths.step};
 }
 
 Result System::SetOutput(const OutputKind kind)
@@ -146,7 +150,7 @@ DeviceInfo System::Device(const int index) const noexcept
 
 Result System::SetDevice(const int index)
 {
-    return state_->Answer(state_->core.SetDevice(index));
+    return state_->Answer(index == NoDevice ? state_->core.FollowDefaultDevice() : state_->core.SetDevice(index));
 }
 
 int System::RequestedSampleRate() const noexcept

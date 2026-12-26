@@ -141,8 +141,6 @@ std::optional<std::string> SystemCore::Start(const SystemSettings& settings)
     Shutdown();
     if (std::optional<std::string> invalid = CheckSampleRate(settings.sampleRate))
         return invalid;
-    if (settings.blockFrames == 0)
-        return "Block length must be positive.";
 
     Limits limits = settings.limits;
     limits.voices = std::max<std::uint32_t>(limits.voices, 1);
@@ -405,6 +403,26 @@ const std::vector<AudioDeviceInfo>& SystemCore::Devices() const noexcept
     return devices_;
 }
 
+std::optional<std::string> SystemCore::FollowDefaultDevice()
+{
+    if (mixer_ == nullptr)
+        return std::string(SystemStoppedMessage);
+    if (!chosenDevice_)
+        return std::nullopt;
+    std::optional<std::string> previous = std::exchange(chosenDevice_, std::nullopt);
+    // The default device is first in the list: when it is the one that plays, nothing opens again.
+    const bool plays = DeviceOutput() == output_.get() && !devices_.empty() && devices_.front().name == device_;
+    if (plays)
+        return std::nullopt;
+    std::optional<std::string> failed = waiting_ != nullptr ? Use(requested_, RateToKeep(), blockFrames_)
+                                                            : Reopen(RateToKeep(), blockFrames_);
+    if (failed)
+        chosenDevice_ = std::move(previous);
+    RefreshDevices();
+    RecordStream();
+    return failed;
+}
+
 std::optional<std::string> SystemCore::SetDevice(const int deviceIndex)
 {
     if (mixer_ == nullptr)
@@ -459,8 +477,6 @@ std::optional<std::string> SystemCore::SetBlockFrames(const std::uint32_t blockF
 {
     if (mixer_ == nullptr)
         return std::string(SystemStoppedMessage);
-    if (blockFrames == 0)
-        return "Block length must be positive.";
     // Reopen goes back to the length that played when the new one does not open, so it is set only afterwards.
     std::optional<std::string> failed = Apply(RateToKeep(), blockFrames);
     if (failed)
