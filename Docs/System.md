@@ -18,7 +18,7 @@
 - `System`을 만들고 부르고 없애는 스레드는 하나다. `BlockObserver`만 다른 스레드에서 불린다.
 - `System`은 만들어진 스레드에서 COM apartment(STA)에 들어간다. 이미 다른 모델이면 그대로 둔다.
 - 시험은 `SystemCore`를 직접 만들어 출력 factory(`AudioOutputFactory`)로 조종하는 출력을 넣는다. 라이브러리의 것(`CreateAudioOutput`)은
-  WASAPI 공유·NoSound·Offline이다.
+  WASAPI 공유·WASAPI 배제·NoSound·Offline이다.
 
 ## 시계
 
@@ -73,7 +73,8 @@
 
 | 요청 | 여는 출력 |
 | --- | --- |
-| `Automatic` | 있는 장치 출력 가운데 가장 좋은 것. 지금은 WASAPI 공유 |
+| `Automatic` | 있는 장치 출력 가운데 가장 좋은 것. 지금은 WASAPI 공유. 배제는 고르지 않는다 |
+| `WasapiExclusive` | 장치를 혼자 쥐는 [WASAPI 배제](Output.md#wasapi-배제-출력). 쥐지 못하면 WASAPI 공유가 대신 재생한다(아래) |
 | `Wasapi`, `NoSound`, `Offline` | 그 출력 |
 | factory가 만들지 않는 종류(`Asio`) | 이유와 함께 거절 |
 
@@ -90,6 +91,18 @@
 | 아무것도 열리지 않음 | NoSound가 대신 재생한다(`Stream().kind`는 `NoSound`, `RequestedOutput`은 그대로). 소리는 들리지 않고 timeline은 이어진다 |
 | NoSound가 대신하는 동안 | 장치 출력은 닫힌 채 목록과 알림을 위해 남는다. 장치 목록이 바뀔 때, 대신한 뒤 0.5·1.5·4초에, 프로그램이 출력·장치·rate·블록 길이를 정할 때 다시 연다 |
 | 고르기·블록 길이 변경이 실패 | 이유를 돌려주고 재생하던 stream을 다시 연다. 고른 것은 바뀌지 않는다 |
+
+장치를 혼자 쥐는 요청(`WasapiExclusive`, [AUD-06.7](Decisions.md)). `RequestedOutput`은 그대로이고 `Stream().kind`가 지금 재생하는 것이다.
+
+| 경우 | 동작 |
+| --- | --- |
+| 쥐지 못함(시작, 출력·장치·rate·블록 길이 변경) | WASAPI 공유가 요청한 장치·rate·블록 길이로 대신 재생한다. 실패가 아니고 이유를 기록한다 |
+| 공유가 대신하는 동안 | 스스로 다시 쥐지 않는다(기본 장치가 바뀌면 공유인 채로 따라간다). 프로그램이 출력·장치·rate·블록 길이를 정하거나 `SetExclusiveHeld(true)`를 부를 때 다시 쥐어 본다 |
+| 쥔 채 기본 장치가 바뀜(고른 장치 없음) | 새 기본 장치를 쥔다. 쥐지 못하면 공유가 그 장치에서 대신한다 |
+| `SetExclusiveHeld(false)` | 장치를 놓고 공유로 재생한다. 그동안의 변경은 공유 stream의 것이다. `true`로 다시 쥔다 |
+| 쥔 장치를 잃음 | 남은 장치에서 공유로 이어 낸다. 프로그램이 출력·장치를 정하거나 `SetExclusiveHeld(true)`를 부를 때까지 다시 쥐지 않는다 |
+| 공유도 열리지 않음 | NoSound가 대신하고 위의 다시 열기를 한다. 다시 열 때는 쥘 수 있으면 쥐고, 아니면 공유다 |
+| 놓거나 쥘 때마다 | 장치를 다시 연다(소리가 잠깐 끊긴다). clock과 voice는 이어진다 |
 
 블록 길이(`Config::blockFrames`, `SetBlockFrames`)는 요청이다. `DeviceBlock`은 장치의 기본 블록을 연다. `Stream()`이 연 길이
 (`blockFrames`)와, 이 장치·rate에서 `DeviceBlock`이 여는 길이(`deviceBlockFrames`), 요청한 대로 열리는 길이

@@ -33,7 +33,16 @@
     <ClCompile Include="Output\DevicelessAudioOutput.cpp"><Filter>Output</Filter></ClCompile>
     <ClInclude Include="Output\Wasapi\DeviceSampleWriter.h"><Filter>Output\Wasapi</Filter></ClInclude>
     <ClCompile Include="Output\Wasapi\DeviceSampleWriter.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
+    <ClInclude Include="Output\Wasapi\ExclusiveBufferTimeline.h"><Filter>Output\Wasapi</Filter></ClInclude>
+    <ClCompile Include="Output\Wasapi\ExclusiveBufferTimeline.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
+    <ClInclude Include="Output\Wasapi\ExclusiveFormat.h"><Filter>Output\Wasapi</Filter></ClInclude>
+    <ClCompile Include="Output\Wasapi\ExclusiveFormat.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
     <ClInclude Include="Output\Wasapi\SharedBufferTimeline.h"><Filter>Output\Wasapi</Filter></ClInclude>
+    <ClInclude Include="Output\Wasapi\WasapiExclusiveOutput.h"><Filter>Output\Wasapi</Filter></ClInclude>
+    <ClCompile Include="Output\Wasapi\WasapiExclusiveOutput.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
+    <ClInclude Include="Output\Wasapi\WasapiExclusiveStream.h"><Filter>Output\Wasapi</Filter></ClInclude>
+    <ClCompile Include="Output\Wasapi\WasapiExclusiveStream.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
+    <ClInclude Include="Output\Wasapi\WasapiStreamSupport.h"><Filter>Output\Wasapi</Filter></ClInclude>
     <ClCompile Include="Output\Wasapi\SharedBufferTimeline.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
     <ClInclude Include="Output\Wasapi\WasapiDevices.h"><Filter>Output\Wasapi</Filter></ClInclude>
     <ClCompile Include="Output\Wasapi\WasapiDevices.cpp"><Filter>Output\Wasapi</Filter></ClCompile>
