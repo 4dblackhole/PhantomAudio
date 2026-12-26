@@ -468,6 +468,65 @@ namespace
         Require(stage.core.SetDevice(5).has_value(), "An index outside the list must be refused.");
     }
 
+    // The choice is let go: the default device plays and is followed again.
+    void TheDefaultDeviceIsFollowedAgain()
+    {
+        Stage stage({"Speakers", "Headphones", "Monitor"});
+        const std::size_t untouched = stage.world.opened.size();
+        Expect(stage.core.FollowDefaultDevice(), "follow the default with nothing chosen");
+        Require(stage.world.opened.size() == untouched && stage.Playing() == "Speakers", "With nothing chosen nothing must open again.");
+
+        Expect(stage.core.SetDevice(1), "choose Headphones");
+        Require(stage.Playing() == "Headphones", "The chosen device must play.");
+        const std::uint64_t before = stage.core.Clock();
+        Expect(stage.core.FollowDefaultDevice(), "let go of Headphones");
+        Require(stage.Playing() == "Speakers", "The default device must play once the choice is let go, not " + stage.Playing() + ".");
+        stage.RequireTimeline(before, "when the choice is let go");
+        stage.RequireHeardAsBefore("the choice was let go");
+        stage.world.Set({"Monitor", "Speakers", "Headphones"});
+        stage.Run(50);
+        Require(stage.Playing() == "Monitor", "The default device must be followed again.");
+
+        // The chosen device is the default itself: letting go of it opens nothing.
+        Expect(stage.core.SetDevice(0), "pin the default device");
+        const std::size_t pinned = stage.world.opened.size();
+        Expect(stage.core.FollowDefaultDevice(), "let go of the device that is the default");
+        Require(stage.world.opened.size() == pinned && stage.Playing() == "Monitor", "Letting go of the default itself must open nothing.");
+        stage.world.Set({"Speakers", "Monitor", "Headphones"});
+        stage.Run(50);
+        Require(stage.Playing() == "Speakers", "After that the default device must be followed.");
+
+        // A default device that does not open: the reason is given and the chosen one stays chosen.
+        Expect(stage.core.SetDevice(2), "choose Headphones again");
+        stage.world.broken = "Speakers";
+        Require(stage.core.FollowDefaultDevice().has_value(), "A default device that does not open must be told.");
+        Require(stage.Playing() == "Headphones", "The chosen device must play on when the default does not open.");
+        stage.world.broken.clear();
+        stage.world.Set({"Monitor", "Speakers", "Headphones"});
+        stage.Run(50);
+        Require(stage.Playing() == "Headphones", "The choice must still hold after the refused change.");
+        stage.RequireTimeline(before, "through all of it");
+    }
+
+    // No block asked for: the output opens its own, and tells which lengths it would take.
+    void TheOutputsOwnBlockOpens()
+    {
+        Stage stage({"Speakers", "Headphones"});
+        const std::uint64_t before = stage.core.Clock();
+        Expect(stage.core.SetBlockFrames(0), "the output's own block");
+        const AudioOutputStream own = stage.core.Stream();
+        Require(own.ownBlockFrames > 0 && own.blockFrames == own.ownBlockFrames, "No block asked for must open the output's own.");
+        Expect(stage.core.SetBlockFrames(Block), "a block of the test's length");
+        Require(stage.core.Stream().blockFrames == Block && stage.core.Stream().ownBlockFrames == own.ownBlockFrames,
+                "A length asked for must open, and the output's own block must stay what it is.");
+        // It stays the request through another device.
+        Expect(stage.core.SetBlockFrames(0), "the output's own block again");
+        Expect(stage.core.SetDevice(1), "another device");
+        Require(stage.core.Stream().blockFrames == own.ownBlockFrames, "The output's own block must be asked for on the next device too.");
+        stage.RequireTimeline(before, "through the changes of the block");
+        stage.RequireHeardAsBefore("the block changed to the output's own and back");
+    }
+
     void NoSoundStandsInAndGivesWay()
     {
         Stage stage({"Speakers"});
@@ -896,6 +955,31 @@ namespace
                       << core.OutputLatencyFrames() << " frames\n";
         }
         requireHeardAsBefore("after four changes of the buffer");
+        // The device's own block, and the lengths it says it takes: the shortest, the longest, one below and one above.
+        Expect(core.SetBlockFrames(0U), "the device's own block");
+        const AudioOutputStream own = core.Stream();
+        std::cout << "  the device's own block is " << own.ownBlockFrames << " frames; it takes " << own.blockLengths.least << " to "
+                  << own.blockLengths.most << " in steps of " << own.blockLengths.step << '\n';
+        Require(own.blockFrames == own.ownBlockFrames, "No block asked for must open the device's own.");
+        Require(own.blockLengths.least > 0 && own.blockLengths.least <= own.blockLengths.most && own.blockLengths.step > 0,
+                "The device must tell the block lengths it takes.");
+        Require(own.blockLengths.most == own.ownBlockFrames, "The longest length a shared device takes is its own block.");
+        const auto opens = [&](const std::uint32_t asked, const std::uint32_t expected) {
+            Expect(core.SetBlockFrames(asked), "a block length of the device's range");
+            static_cast<void>(pace(60));
+            Require(core.Stream().blockFrames == expected, "Asked for blocks of " + std::to_string(asked) + ", the device must open " +
+                                                               std::to_string(expected) + ", not " +
+                                                               std::to_string(core.Stream().blockFrames) + ".");
+            Require(core.Stream().ownBlockFrames == own.ownBlockFrames && core.Stream().blockLengths.least == own.blockLengths.least,
+                    "What the device takes must not depend on the block that plays.");
+        };
+        opens(own.blockLengths.least, own.blockLengths.least);
+        opens(own.blockLengths.most, own.blockLengths.most);
+        opens(1U, own.blockLengths.least);
+        opens(own.blockLengths.most + 1, own.ownBlockFrames);
+        if (own.blockLengths.least + own.blockLengths.step <= own.blockLengths.most)
+            opens(own.blockLengths.least + 1, own.blockLengths.least + own.blockLengths.step);
+        requireHeardAsBefore("after the device's own block and the ends of its range");
         Expect(core.SetBlockFrames(128U), "the small buffer");
         requireHeardAsBefore("on the small buffer");
         const int other = static_cast<int>(core.Devices().size()) - 1;
@@ -958,6 +1042,8 @@ int TestSystemDevices()
         AutomaticPlaysOnTheDefaultDevice();
         TheDefaultDeviceIsFollowed();
         AChosenDeviceStays();
+        TheDefaultDeviceIsFollowedAgain();
+        TheOutputsOwnBlockOpens();
         NoSoundStandsInAndGivesWay();
         AStandInIsTriedAgainShortlyAfter();
         AFailedChangeGoesBack();

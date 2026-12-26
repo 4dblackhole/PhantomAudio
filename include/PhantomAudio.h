@@ -87,6 +87,8 @@ enum class OutputKind : std::uint8_t
 inline constexpr int NoDevice = -1;
 // A sample rate left to the device.
 inline constexpr int DeviceRate = 0;
+// A block length that asks for the device's own: the block of its normal buffer.
+inline constexpr std::uint32_t DeviceBlock = 0;
 
 struct DeviceInfo
 {
@@ -111,6 +113,15 @@ struct StreamInfo
     std::uint32_t bufferFrames{};
     // False for Offline: its clock does not follow the system clock.
     bool realTime{true};
+    // The block that DeviceBlock opens on this device at this rate.
+    std::uint32_t deviceBlockFrames{};
+    // The block lengths that open as they are asked for (Config::blockFrames, SetBlockFrames) on this device at this
+    // rate: leastBlockFrames, then every blockStepFrames more, up to mostBlockFrames. A shorter one opens the least, one
+    // between two of them the next one up, a longer one deviceBlockFrames. A device whose driver has no small buffer,
+    // or whose rate is converted, takes its own block alone: least and most are deviceBlockFrames.
+    std::uint32_t leastBlockFrames{};
+    std::uint32_t mostBlockFrames{};
+    std::uint32_t blockStepFrames{1};
 };
 
 // ---- The clock -----------------------------------------------------------------------------------------------------
@@ -256,6 +267,7 @@ struct Config
     // NoDevice: the system's default device, followed when it changes.
     int device{NoDevice};
     int sampleRate{DeviceRate};
+    // DeviceBlock: the device's own block. The stream tells what opened and which lengths the device takes.
     std::uint32_t blockFrames{256};
     Limits limits;
     BlockObserver observer{};
@@ -293,7 +305,8 @@ public:
     [[nodiscard]] Result SetOutput(OutputKind kind);
     [[nodiscard]] int DeviceCount() const noexcept;
     [[nodiscard]] DeviceInfo Device(int index) const noexcept;
-    // From then on the device is the chosen one and the default device is no longer followed.
+    // From then on the device is the chosen one and the default device is no longer followed. NoDevice lets go of the
+    // choice: the system's default device plays and is followed again.
     [[nodiscard]] Result SetDevice(int index);
     // DeviceRate when none was asked for.
     [[nodiscard]] int RequestedSampleRate() const noexcept;
@@ -301,6 +314,8 @@ public:
     // every fade point goes (see "The clock"). What leans on the clock is known to the program alone, so the program
     // chooses the moment.
     [[nodiscard]] Result SetSampleRate(int sampleRate);
+    // Opens the stream again with that block (DeviceBlock: the device's own). Voices, buses and the clock go on; the
+    // time the change took is skipped on the timeline. The block that played stays when the new one does not open.
     [[nodiscard]] Result SetBlockFrames(std::uint32_t blockFrames);
 
     // -- Clock

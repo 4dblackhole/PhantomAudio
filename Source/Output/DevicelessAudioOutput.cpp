@@ -57,7 +57,13 @@ namespace
                 return "An output needs a sample rate above 0.";
             blockFrames_ = request.blockFrames != 0 ? request.blockFrames : DefaultOfflineBlockFrames;
             samples_.assign(static_cast<std::size_t>(blockFrames_) * AudioOutputChannels, 0.0F);
-            return AudioOutputStream{sampleRate, blockFrames_, 0, std::nullopt, false};
+            return AudioOutputStream{.sampleRate = sampleRate,
+                                     .blockFrames = blockFrames_,
+                                     .bufferFrames = 0,
+                                     .deviceIndex = std::nullopt,
+                                     .realTime = false,
+                                     .ownBlockFrames = DefaultOfflineBlockFrames,
+                                     .blockLengths = AudioBlockLengths::Any()};
         }
 
         std::optional<std::string> Start(IAudioOutputSource& source) override
@@ -116,7 +122,12 @@ namespace
             blockFrames_ = request.blockFrames != 0 ? request.blockFrames : ownBlock;
             bufferFrames_ = std::max(blockFrames_ * NoSoundBufferBlocks, static_cast<std::uint32_t>(sampleRate / NoSoundBuffersPerSecond));
             samples_.assign(static_cast<std::size_t>(blockFrames_) * AudioOutputChannels, 0.0F);
-            return AudioOutputStream{sampleRate, blockFrames_, bufferFrames_, std::nullopt};
+            return AudioOutputStream{.sampleRate = sampleRate,
+                                     .blockFrames = blockFrames_,
+                                     .bufferFrames = bufferFrames_,
+                                     .deviceIndex = std::nullopt,
+                                     .ownBlockFrames = ownBlock,
+                                     .blockLengths = AudioBlockLengths::Any()};
         }
 
         std::optional<std::string> Start(IAudioOutputSource& source) override

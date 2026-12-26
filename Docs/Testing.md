@@ -24,12 +24,12 @@
 | Cpu `public-header` | 공개 헤더가 혼자 컴파일되고 `Windows.h`를 끌어오지 않음, lib와 링크됨 |
 | Cpu `shared-buffer-timeline` | WASAPI 공유 버퍼의 빈 길이와 지연: 가짜 오디오 엔진 6가지에서 멈춤 2,000번씩(대기·`Render`·쓰기 직전)이 실제 무음과 같음, 재생 중 주기 바뀜 |
 | Cpu `streams` | 공개 헤더만으로, 흉내 낸 디코더로: 가장 빨리 섞어도 모든 sample이 원본과 같음, 2배속, 아무 자리로 다시 시작 300번, 기다리는 동안 바꾼 값, 두 번째 voice, 거절된 `Play`·`Restart`(이유 8가지, 재생 중·기다리는 중)가 아무것도 바꾸지 않음, 곡 밖의 frame을 묻지 않음, 실패(기다리는 중 포함), 여러 상태에서 놓기 200번(`release` 한 번, 부른 스레드에서), 실시간으로 자리 옮기기와 디코더가 멈출 때 |
-| Cpu `system` | 공개 헤더만으로 Offline에서: stream 정보, clock과 `ClockEpoch`, 메모리 PCM의 재생·시작 clock·다시 시작·끝, `release`가 마지막 voice 뒤 한 번, 거절(잘못된 PCM, voice 한도, 놓은 sound, 멈춘 System), bus의 mute·volume, 효과 달기·bypass·떼기, 블록 길이를 바꿔도 이어지는 clock, rate가 바뀔 때만 0으로 돌아가는 clock(voice는 끝나고 sound와 bus는 남음), 블록을 섞는 길(`Update`, 변경 명령 포함)이 힙에 아무것도 요청하지 않음 |
+| Cpu `system` | 공개 헤더만으로 Offline에서: stream 정보, 출력의 기본 블록(`DeviceBlock`)과 그대로 열리는 길이, 고른 장치 놓기(`NoDevice`), clock과 `ClockEpoch`, 메모리 PCM의 재생·시작 clock·다시 시작·끝, `release`가 마지막 voice 뒤 한 번, 거절(잘못된 PCM, voice 한도, 놓은 sound, 멈춘 System), bus의 mute·volume, 효과 달기·bypass·떼기, 블록 길이를 바꿔도 이어지는 clock, rate가 바뀔 때만 0으로 돌아가는 clock(voice는 끝나고 sound와 bus는 남음), 블록을 섞는 길(`Update`, 변경 명령 포함)이 힙에 아무것도 요청하지 않음 |
 | Cpu `support` | 핸들의 이동과 닫힘, 2만 번 뒤 남은 핸들 없음, COM apartment의 짝 |
 | Device `default-device` | COM과 기본 재생 장치가 있음. 소리는 나지 않음 |
 | Device `device-clock` | 기본 장치에서 12초(소리 없음): 장치의 stream이 `ownClock`, pace가 한도 안, 1초마다 본 자리가 처음 자리에서 1 ms 안. 장치 시계의 차이(ppm)와 맞추지 않았을 때 벌어졌을 길이를 출력. `device-clock <초>`로 더 길게 잰다(검증에는 들어가지 않는다) |
 | Device `system` | 공개 헤더만으로 기본 장치에서(소리 없음): `Automatic`이 WASAPI로 열림, 장치 목록과 이름, clock과 지연, 기록의 `playing on` 줄 |
-| Device `system-devices` | `SystemCore`를 조종하는 가짜 장치로: 기본 장치 따라가기, 고른 장치, NoSound가 대신함과 다시 열기, 실패한 변경의 되돌림, 혼자 쥔 장치, rate 유지, 빠른 연속 변경 240번, 느린 장치·어림한 지연·재생 중 옮겨 감에도 같은 들리는 시각, 기다린 뒤 `ClockEpoch`. 이어서 기본 장치에서 작은 사인파로 블록 길이·장치·NoSound 변경과 다른 프로그램의 128프레임 stream(약 1분) |
+| Device `system-devices` | `SystemCore`를 조종하는 가짜 장치로: 기본 장치 따라가기, 고른 장치와 놓기, 출력의 기본 블록, NoSound가 대신함과 다시 열기, 실패한 변경의 되돌림, 혼자 쥔 장치, rate 유지, 빠른 연속 변경 240번, 느린 장치·어림한 지연·재생 중 옮겨 감에도 같은 들리는 시각, 기다린 뒤 `ClockEpoch`. 이어서 기본 장치에서 작은 사인파로 블록 길이·장치·NoSound 변경과 다른 프로그램의 128프레임 stream(약 1분) |
 | Device `wasapi-output` | `WasapiSharedOutput`을 기본 장치에서(작은 사인파 소리가 남): 장치 목록, 버퍼 둘과 44.1 kHz 변환마다 스레드를 170 ms씩 8번 멈춰(스레드 정지·`Render` 안) `skippedFrames`가 멈춘 길이에서 버퍼를 뺀 값, 멈춘 뒤 소리가 나는 시각이 source의 clock과 1.5 ms 안(재는 동안 다른 프로그램이 Windows의 오디오 주기를 바꾸면 처음부터 다시 잼, 5번까지), 지연, 스레드의 MMCSS 등록, `Render` 길의 할당 0(Debug), `Stop` 뒤 `Render` 없음, 없는 장치의 이유, 다시 시작 20번, 열고 닫기 100번에 핸들 수 |
 
 ## 병합 전 검증
