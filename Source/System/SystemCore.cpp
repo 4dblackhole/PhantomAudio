@@ -162,16 +162,33 @@ std::optional<std::string> SystemCore::Start(const SystemSettings& settings)
     observer_ = settings.observer;
     observerContext_ = settings.observerContext;
 
+    if (settings.device)
+        ChooseForStart(*settings.device);
     std::optional<std::string> failed = Use(settings.output, RateToKeep(), blockFrames_);
     RefreshDevices();
-    // The default device first, then the one asked for, by its place in the list.
-    if (!failed && settings.device)
+    // A place that named no device is refused as SetDevice refuses it, with the default device open.
+    if (!failed && settings.device && !chosenDevice_)
         failed = SetDevice(*settings.device);
     if (failed)
         Shutdown();
     else
         RecordStream();
     return failed;
+}
+
+void SystemCore::ChooseForStart(const int deviceIndex)
+{
+    const OutputKind kind = KindToOpen(requested_);
+    std::unique_ptr<IAudioOutput> output = HasDevices(kind) ? outputs_(kind) : nullptr;
+    if (output == nullptr)
+        return;
+    const std::variant<std::vector<AudioDeviceInfo>, std::string> listed = output->Devices();
+    const std::vector<AudioDeviceInfo>* const devices = std::get_if<std::vector<AudioDeviceInfo>>(&listed);
+    const bool listedAt = devices != nullptr && deviceIndex >= 0 && static_cast<std::size_t>(deviceIndex) < devices->size();
+    if (listedAt)
+        chosenDevice_ = (*devices)[static_cast<std::size_t>(deviceIndex)].name;
+    // Bring opens the output that waits: the list was read once, by the output that plays.
+    waiting_ = std::move(output);
 }
 
 void SystemCore::Update()
