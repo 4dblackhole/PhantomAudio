@@ -26,6 +26,10 @@ struct AudioStreamJoin
     // Frames of the clock that one frame of the block is worth: 1 unless the stream plays by a clock of its own,
     // which is then matched to the system's (ClockPaceLoop). Whoever mixes reads its timeline at this pace.
     double pace{1.0};
+    // Frames of the clock to move the place the block is read from by: forward when the sound is late, back when it is
+    // early. Neither silence nor frames left out: whoever reads the timeline fades from the one place to the other.
+    // Only for a clock beyond the pace, and only while drift is corrected (AudioStreamHandover::CorrectDrift).
+    std::int32_t slipFrames{};
 };
 
 // The frame at clock C of a timeline is heard at one moment of the system clock, and that must not change: whatever
@@ -72,6 +76,11 @@ struct AudioStreamJoin
 // - A device whose clock is further off than the pace may go (a thousandth): the pace stays at its limit and the
 //   line follows the rest from a quarter of a millisecond off, as it does on a stream that is not matched. Until the
 //   loop has learned that, the rest is found as shifts are (a few cuts in the stream's first seconds).
+//   Or, when the program wants the sound kept at its time (CorrectDrift): the pace at its limit brings the sound of a
+//   clock within the limit nearer to its time, block by block, and that of a clock beyond it falls ever further away.
+//   Once it has fallen further than the tolerance from where it was nearest, it is moved back there at once
+//   (AudioStreamJoin::slipFrames). Up to the first move both ways are the same, so a clock the pace matches plays the
+//   same samples either way.
 //
 // Begin and Forget are called while no stream renders; Take on the thread that renders.
 class AudioStreamHandover final
@@ -110,6 +119,17 @@ public:
         observedSeconds_ = 0.0;
         recentShifts_ = 0.0;
         sinceShiftSeconds_ = 0.0;
+        drifts_ = false;
+    }
+
+    // Whether the sound is moved back to its time on a device whose clock is beyond the pace, from the next block on. It
+    // stays where it is heard when this is turned on: what it parted by before is not made up for. On the thread that
+    // renders, or while nothing does; a stream that starts keeps it.
+    void CorrectDrift(const bool corrects) noexcept
+    {
+        if (corrects != corrects_)
+            drifts_ = false;
+        corrects_ = corrects;
     }
 
     // What the block owes. `clock` is the timeline's clock before the block is mixed. `behindFrames` is how far the
@@ -119,12 +139,13 @@ public:
                                        const double behindFrames = 0.0) noexcept
     {
         if (!realTime_ || ticksPerSecond_ <= 0)
-            return AudioStreamJoin{.skippedFrames = block.skippedFrames, .heldFrames = 0, .shifted = false, .pace = 1.0};
+            return AudioStreamJoin{.skippedFrames = block.skippedFrames, .heldFrames = 0, .shifted = false, .pace = 1.0, .slipFrames = 0};
         behind_ = behindFrames;
         std::uint64_t skipped = block.skippedFrames;
         EndWaitBy(skipped);
 
         bool shifted = false;
+        slip_ = 0;
         double pace = pace_.Held();
         if (joins_)
         {
@@ -140,7 +161,7 @@ public:
         const std::uint32_t held = static_cast<std::uint32_t>(std::min<std::uint64_t>(hold_, block.frames));
         hold_ -= held;
         streamFrames_ += block.frames;
-        return AudioStreamJoin{.skippedFrames = skipped, .heldFrames = held, .shifted = shifted, .pace = pace};
+        return AudioStreamJoin{.skippedFrames = skipped, .heldFrames = held, .shifted = shifted, .pace = pace, .slipFrames = slip_};
     }
 
     // A stream is checked by what its blocks say from an eighth of a second after it went off the line...
@@ -161,6 +182,13 @@ public:
     static constexpr double FollowPerFrame = 0.001;
     // No stream mixes further ahead than this; a wait that came out longer would be a broken clock.
     static constexpr std::uint64_t LongestWaitSeconds = 2;
+    // The sound is moved back to its time by no more than this at once (two milliseconds); a stream further off is
+    // checked as one that shifted.
+    static constexpr int LongestSlipDivisor = 500;
+    // Blocks in a row that must say that the sound is off its time: one that was timed badly moves nothing.
+    static constexpr int SlipBlocks = 2;
+    // Unevenly timed blocks are taken by their mean over this long for every tolerance by which one differs from the next.
+    static constexpr double DriftSmoothSeconds = 0.25;
 
 private:
     // Device time that passed unheard and a wait that is owed undo each other: skipping the one while holding the
@@ -176,6 +204,7 @@ private:
     void Owe(const std::int64_t late, std::uint64_t& skipped) noexcept
     {
         skipped += late > 0 ? static_cast<std::uint64_t>(late) : 0;
+        drifts_ = false;
         hold_ = late < 0 ? std::min(static_cast<std::uint64_t>(-late), LongestWaitSeconds * static_cast<std::uint64_t>(sampleRate_)) : 0;
         pace_.Settle();
         // `late` counted on the block's own skipped frames; a wait takes them back first.
@@ -213,9 +242,17 @@ private:
             return false;
         }
 
-        const double off = said - (checking_ ? checkedLine_ : line_);
         const double tolerance = std::max(static_cast<double>(sampleRate_) / ToleranceDivisor, UnevenFactor * uneven_);
-        if (!checking_ && std::abs(off) > tolerance)
+        if (Slips(said, tolerance, seconds))
+        {
+            pace = pace_.Held();
+            return false;
+        }
+        const double off = said - (checking_ ? checkedLine_ : line_);
+        // A sound that is moved back again and again may be off by more than the tolerance on the way: a shift is then
+        // what goes beyond the longest move.
+        const double shift = drifts_ && moved_ ? std::max(tolerance, LongestSlipFrames()) : tolerance;
+        if (!checking_ && std::abs(off) > shift)
             Check(false);
         if (checking_ && !timed_)
         {
@@ -247,6 +284,58 @@ private:
         if (!checking_ || !fromStart_)
             FollowLine(said, block.frames);
         return false;
+    }
+
+    [[nodiscard]] double LongestSlipFrames() const noexcept { return static_cast<double>(sampleRate_) / LongestSlipDivisor; }
+
+    // Moves the sound back to where it was heard nearest to its time, once the blocks say that it has fallen further
+    // than the tolerance from there: a clock beyond the pace, while drift is corrected. True when this block does.
+    [[nodiscard]] bool Slips(const double said, const double tolerance, const double seconds) noexcept
+    {
+        // A stream that is checked for a shift is answered by the check, unless it is one that is no longer cut.
+        // Once it drifts, blocks that are timed unevenly may move what the loop has learned a little off its limit.
+        const bool beyond = pace_.AtLimit() || (drifts_ && !pace_.WithinLimit());
+        const bool drifting = corrects_ && paced_ && beyond;
+        if (!drifting || (checking_ && !alone_))
+        {
+            drifts_ = false;
+            return false;
+        }
+        if (!drifts_)
+        {
+            drifts_ = true;
+            moved_ = false;
+            heard_ = nearest_ = said;
+            slipBlocks_ = 0;
+        }
+        const double smooth = DriftSmoothSeconds * uneven_ * ToleranceDivisor / sampleRate_;
+        heard_ += (said - heard_) * (smooth > seconds ? seconds / smooth : 1.0);
+        // At its fastest the pace works against a sound that is late, at its slowest against one that is early.
+        const bool late = pace_.Held() > 1.0;
+        // Its time is known once it was moved there. A block that is timed badly must not move it again and again.
+        const double nearer = late ? nearest_ - heard_ : heard_ - nearest_;
+        if (nearer > (moved_ ? tolerance : 0.0))
+            nearest_ = heard_;
+        const double away = heard_ - nearest_;
+        slipBlocks_ = nearer < -tolerance ? slipBlocks_ + 1 : 0;
+        if (slipBlocks_ < SlipBlocks)
+            return false;
+        slipBlocks_ = 0;
+        if (std::abs(away) > LongestSlipFrames())
+        {
+            // It did not drift that far in two blocks: it was moved, and its time is where it is now.
+            nearest_ = heard_;
+            return false;
+        }
+        moved_ = true;
+        slip_ = static_cast<std::int32_t>(std::lround(away));
+        heard_ -= slip_;
+        // The stream is on its line again, and the next word is that much further on, which says nothing of how evenly
+        // the blocks are timed.
+        line_ = said - slip_;
+        lastSaid_ -= slip_;
+        checking_ = false;
+        return true;
     }
 
     // How far off its line a stream stays whose clock the pace cannot match: half the tolerance.
@@ -350,6 +439,18 @@ private:
     double uneven_{};
     double lastSaid_{};
     double observedSeconds_{};
+    // The sound is moved back to its time on a clock beyond the pace.
+    bool corrects_{};
+    // The pace stands at its limit and what follows is known: where the timeline was heard lately, where it was heard
+    // nearest to its time since, and the blocks in a row that said it is further than the tolerance from there.
+    bool drifts_{};
+    // The sound was moved back since.
+    bool moved_{};
+    double heard_{};
+    double nearest_{};
+    int slipBlocks_{};
+    // What the block being taken moves the sound by.
+    std::int32_t slip_{};
     // Shifts found within this stream lately, each fading over about ten seconds, and the time since the last.
     double recentShifts_{};
     double sinceShiftSeconds_{};

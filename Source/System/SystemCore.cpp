@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <utility>
 
@@ -19,6 +20,8 @@ namespace
     constexpr int LowestSampleRate = 8000;
     constexpr int HighestSampleRate = 192000;
     constexpr double MillisecondsPerSecond = 1000.0;
+    // The sound that is moved back to its time again and again is noted this often.
+    constexpr std::int64_t SlipRecordSeconds = 60;
     // The model of a program's main thread, so entering it here never stands in the way of the program entering it.
     constexpr unsigned long ClientApartment = COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE;
     // When the waiting device output is tried again after NoSound stood in, without a change of the device list.
@@ -148,6 +151,7 @@ std::optional<std::string> SystemCore::Start(const SystemSettings& settings)
     requested_ = settings.output;
     requestedRate_ = settings.sampleRate;
     blockFrames_ = settings.blockFrames;
+    correctsDrift_.store(settings.correctsDrift, std::memory_order_relaxed);
     observer_ = settings.observer;
     observerContext_ = settings.observerContext;
 
@@ -184,6 +188,7 @@ void SystemCore::Update()
         ReturnToDevice();
 
     RecordStandstills();
+    RecordSlips();
     if (const std::uint64_t skipped = handoverFrames_.exchange(0, std::memory_order_relaxed); skipped != 0)
         records_.push_back("audio: " + std::to_string(skipped) + " frames passed while the output changed; the timeline moved on by them");
     const std::uint64_t held = heldFrames_.exchange(0, std::memory_order_relaxed);
@@ -227,6 +232,20 @@ void SystemCore::RecordStandstills()
     const std::uint64_t frames = standstillFrames_.exchange(0, std::memory_order_relaxed);
     records_.push_back("audio: the output had nothing to play " + std::to_string(standstills) + " times; " + std::to_string(frames) +
                        " frames were skipped on the timeline");
+}
+
+void SystemCore::RecordSlips()
+{
+    if (slips_.load(std::memory_order_relaxed) == 0)
+        return;
+    const std::int64_t now = TicksNow();
+    if (slipRecordTicks_ && now - *slipRecordTicks_ < SlipRecordSeconds * TicksPerSecond())
+        return;
+    slipRecordTicks_ = now;
+    const std::uint64_t slips = slips_.exchange(0, std::memory_order_relaxed);
+    const std::uint64_t frames = slippedFrames_.exchange(0, std::memory_order_relaxed);
+    records_.push_back("audio: the device's clock is further off than the pace can match; the sound was moved back to its time " +
+                       std::to_string(slips) + " times, by " + std::to_string(frames) + " frames in all");
 }
 
 void SystemCore::Recover(const std::string& reason)
@@ -452,6 +471,16 @@ std::optional<std::string> SystemCore::SetBlockFrames(const std::uint32_t blockF
     return std::nullopt;
 }
 
+void SystemCore::SetCorrectsDrift(const bool corrects) noexcept
+{
+    correctsDrift_.store(corrects, std::memory_order_relaxed);
+}
+
+bool SystemCore::CorrectsDrift() const noexcept
+{
+    return correctsDrift_.load(std::memory_order_relaxed);
+}
+
 std::uint64_t SystemCore::Clock() const noexcept
 {
     return mixer_ != nullptr ? mixer_->Clock() : 0;
@@ -470,11 +499,13 @@ double SystemCore::ClockPace() const noexcept
 void SystemCore::Render(const AudioOutputBlock& block) noexcept
 {
     AudioMixer& mixer = *mixer_;
+    const std::uint64_t clockBefore = mixer.Clock();
     if (block.skippedFrames != 0)
     {
         standstills_.fetch_add(1, std::memory_order_relaxed);
         standstillFrames_.fetch_add(block.skippedFrames, std::memory_order_relaxed);
     }
+    handover_.CorrectDrift(correctsDrift_.load(std::memory_order_relaxed));
     // A stream that is read at a pace is read ahead: its first frame plays that far behind the clock.
     const double behind = paces_ ? paced_.Behind() : 0.0;
     const AudioStreamJoin join = handover_.Take(block, mixer.Clock(), behind);
@@ -482,6 +513,11 @@ void SystemCore::Render(const AudioOutputBlock& block) noexcept
     waitIsShift_ = join.shifted || (waitIsShift_ && waitedFrames_ != 0);
     if (join.shifted)
         shifts_.fetch_add(1, std::memory_order_relaxed);
+    if (join.slipFrames != 0)
+    {
+        slips_.fetch_add(1, std::memory_order_relaxed);
+        slippedFrames_.fetch_add(static_cast<std::uint64_t>(std::abs(join.slipFrames)), std::memory_order_relaxed);
+    }
     if (join.skippedFrames > block.skippedFrames)
         (join.shifted ? shiftSkippedFrames_ : handoverFrames_).fetch_add(join.skippedFrames - block.skippedFrames, std::memory_order_relaxed);
     // A wait is told once it is over, as one.
@@ -503,7 +539,7 @@ void SystemCore::Render(const AudioOutputBlock& block) noexcept
         timed.skippedFrames = join.skippedFrames;
         timed.latencyFrames = block.latencyFrames + join.heldFrames;
         if (paces_)
-            paced_.Render(mixer, timed, join.pace);
+            paced_.Render(mixer, timed, join.pace, join.slipFrames);
         else
             mixer.Render(timed);
     }
@@ -514,7 +550,7 @@ void SystemCore::Render(const AudioOutputBlock& block) noexcept
                                               .channels = AudioOutputChannels,
                                               .performanceCounterTicks = block.performanceCounterTicks,
                                               .clock = mixer.Clock(),
-                                              .clockMoved = join.heldFrames < block.frames});
+                                              .clockMoved = mixer.Clock() != clockBefore});
 }
 
 std::optional<std::string> SystemCore::Use(const OutputKind requested, const std::optional<int> sampleRate,
@@ -648,11 +684,12 @@ std::optional<std::string> SystemCore::StartOn(IAudioOutput& output, const Audio
     handover_.Begin(stream.sampleRate, ticksPerSecond, stream.realTime, stream.ownClock);
     paces_ = stream.realTime && stream.ownClock;
     if (paces_)
-        paced_.Begin(stream.blockFrames);
+        paced_.Begin(stream.blockFrames, stream.sampleRate);
     pace_.store(1.0, std::memory_order_relaxed);
     waitedFrames_ = 0;
     waitIsShift_ = false;
     streamShifts_ = 0;
+    slipRecordTicks_.reset();
     return output.Start(*this);
 }
 

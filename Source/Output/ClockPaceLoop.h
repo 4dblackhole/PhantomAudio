@@ -45,6 +45,9 @@ public:
     // What was learned says the device's clock is off by the limit or more: the pace cannot match it.
     [[nodiscard]] bool AtLimit() const noexcept { return std::abs(learned_) >= Limit; }
 
+    // What was learned has come back clearly within the limit: a clock that only stood there while it was learned.
+    [[nodiscard]] bool WithinLimit() const noexcept { return std::abs(learned_) < 0.9 * Limit; }
+
     // The pace is within a thousandth of 1: 1.7 cents of pitch at the most, which nobody hears, and ten times what
     // a device's clock is usually off by. A clock further off is matched by the limit and no further
     // (AudioStreamHandover says what becomes of the rest).
