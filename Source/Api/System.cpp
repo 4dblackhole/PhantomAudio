@@ -130,6 +130,16 @@ Result System::SetOutput(const OutputKind kind)
     return state_->Answer(state_->core.SetOutput(kind));
 }
 
+Result System::SetExclusiveHeld(const bool held)
+{
+    return state_->Answer(state_->core.SetExclusiveHeld(held));
+}
+
+bool System::ExclusiveHeld() const noexcept
+{
+    return state_->core.ExclusiveHeld();
+}
+
 int System::DeviceCount() const noexcept
 {
     return static_cast<int>(state_->core.Devices().size());

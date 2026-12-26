@@ -134,6 +134,15 @@ namespace
         // As with WASAPI exclusive: a device that is open cannot be opened a second time.
         bool heldAlone{};
         std::vector<std::string> held;
+        // The output that stands for WASAPI exclusive. While a reason is set no device can be held alone, and a device
+        // of the name never can (it takes no format that way).
+        std::optional<std::string> aloneRefused;
+        std::string notAlone;
+        // The devices held alone now. Such a device opens for nobody else, and a device that plays for somebody cannot
+        // be held alone: the core has to let go of the one before it opens the other.
+        std::vector<std::string> alone;
+        // The kind of every stream that opened, beside `opened`.
+        std::vector<OutputKind> openedKinds;
 
         // Every open that was asked for, and the ones that opened.
         std::vector<AudioOutputRequest> requests;
@@ -153,14 +162,15 @@ namespace
         }
     };
 
-    // An output with devices that plays to nothing, woken as by one (PeriodicOutput). It stands for WASAPI.
+    // An output with devices that plays to nothing, woken as by one (PeriodicOutput). It stands for WASAPI, shared or
+    // exclusive.
     class SteeredOutput final : public IAudioOutput, private IAudioOutputSource
     {
     public:
-        explicit SteeredOutput(DeviceWorld& world) : world_(world) {}
+        explicit SteeredOutput(DeviceWorld& world, const OutputKind kind = OutputKind::Wasapi) : world_(world), kind_(kind) {}
         ~SteeredOutput() override { Close(); }
 
-        [[nodiscard]] OutputKind Kind() const noexcept override { return OutputKind::Wasapi; }
+        [[nodiscard]] OutputKind Kind() const noexcept override { return kind_; }
         [[nodiscard]] std::variant<std::vector<AudioDeviceInfo>, std::string> Devices() override { return world_.devices; }
 
         [[nodiscard]] std::variant<AudioOutputStream, std::string> Open(const AudioOutputRequest& request) override
@@ -180,6 +190,8 @@ namespace
                 return std::string("The device is broken.");
             if (world_.heldAlone && std::ranges::find(world_.held, device.name) != world_.held.end())
                 return std::string("The device is in use.");
+            if (std::optional<std::string> refused = Refusal(device.name))
+                return std::move(*refused);
 
             auto paced = pace_.Open(AudioOutputRequest{.deviceIndex = std::nullopt,
                                                         .sampleRate = request.sampleRate.value_or(device.sampleRate),
@@ -193,6 +205,9 @@ namespace
             guessFrames_ = static_cast<std::uint64_t>(stream.sampleRate) / GuessDivisor;
             world_.held.push_back(name_);
             world_.opened.push_back(name_);
+            world_.openedKinds.push_back(kind_);
+            if (kind_ == OutputKind::WasapiExclusive)
+                world_.alone.push_back(name_);
             return stream;
         }
 
@@ -221,11 +236,28 @@ namespace
             if (name_.empty())
                 return;
             std::erase(world_.held, name_);
+            std::erase(world_.alone, name_);
             name_.clear();
             ++world_.closes;
         }
 
     private:
+        // Why the device does not open for this kind of output, as Windows would refuse it.
+        [[nodiscard]] std::optional<std::string> Refusal(const std::string& device) const
+        {
+            if (std::ranges::find(world_.alone, device) != world_.alone.end())
+                return "The device is held alone.";
+            if (kind_ != OutputKind::WasapiExclusive)
+                return std::nullopt;
+            if (world_.aloneRefused)
+                return world_.aloneRefused;
+            if (device == world_.notAlone)
+                return "The device takes no format alone.";
+            if (std::ranges::find(world_.held, device) != world_.held.end())
+                return "The device plays for somebody else.";
+            return std::nullopt;
+        }
+
         // The periodic output's thread. The core is told the device's latency (a guess at first).
         void Render(const AudioOutputBlock& block) noexcept override
         {
@@ -251,6 +283,7 @@ namespace
 
         // The test's; it outlives the core and its outputs.
         DeviceWorld& world_;
+        OutputKind kind_;
         PeriodicOutput pace_;
         IAudioOutputSource* source_{}; // style-allow(raw-pointer-member): borrowed from Start until the periodic output stops
         // The device that is open; empty while closed.
@@ -264,12 +297,16 @@ namespace
     // A core on steered devices with one long sound playing, so there is a timeline to keep.
     struct Stage
     {
-        explicit Stage(std::vector<std::string> names)
+        // `output` is what the core starts with; `aloneRefused` is why no device can be held alone at that time.
+        explicit Stage(std::vector<std::string> names, const OutputKind output = OutputKind::Automatic,
+                       std::optional<std::string> aloneRefused = std::nullopt)
         {
             world.Set(std::move(names));
             world.changed = false;
             world.core = &core;
+            world.aloneRefused = std::move(aloneRefused);
             SystemSettings settings;
+            settings.output = output;
             settings.blockFrames = Block;
             settings.limits.voices = 8;
             Expect(core.Start(settings), "start");
@@ -382,8 +419,8 @@ namespace
         std::int64_t mixedAtFirst{};
         DeviceWorld world;
         SystemCore core{[this](const OutputKind kind) -> std::unique_ptr<IAudioOutput> {
-            if (kind == OutputKind::Wasapi)
-                return std::make_unique<SteeredOutput>(world);
+            if (kind == OutputKind::Wasapi || kind == OutputKind::WasapiExclusive)
+                return std::make_unique<SteeredOutput>(world, kind);
             return CreateAudioOutput(kind);
         }};
         VoiceId voice;
@@ -601,6 +638,190 @@ namespace
         Expect(stage.core.SetOutput(OutputKind::Wasapi), "back to the device");
         stage.RequireTimeline(before, "through every change");
         stage.RequireMixedAsBefore("the buffer, the device and the output changed");
+    }
+
+    // WASAPI exclusive. The request stays whatever plays; ActiveOutput tells what does.
+    [[nodiscard]] bool HeldAlone(const Stage& stage, const std::string_view device)
+    {
+        const bool plays = stage.core.ActiveOutput() == OutputKind::WasapiExclusive && stage.Playing() == device;
+        return plays && stage.world.alone == std::vector<std::string>{std::string(device)} && stage.world.held.size() == 1;
+    }
+    [[nodiscard]] bool SharedInItsPlace(const Stage& stage, const std::string_view device)
+    {
+        const bool asked = stage.core.RequestedOutput() == OutputKind::WasapiExclusive;
+        const bool plays = stage.core.ActiveOutput() == OutputKind::Wasapi && stage.Playing() == device;
+        return asked && plays && stage.world.alone.empty() && stage.world.held.size() == 1;
+    }
+
+    void ADeviceIsHeldAloneAndLetGo()
+    {
+        Stage stage({"Speakers", "Headphones"});
+        const std::uint64_t before = stage.core.Clock();
+        Expect(stage.core.SetOutput(OutputKind::WasapiExclusive), "hold the device alone");
+        Require(HeldAlone(stage, "Speakers") && stage.core.RequestedOutput() == OutputKind::WasapiExclusive,
+                "The device asked for alone must be held alone, after the shared stream let go of it.");
+        stage.Run(50);
+        Require(stage.Recorded("held alone") && stage.core.ExclusiveHeld(), "The records must say that the device is held alone.");
+        stage.RequireTimeline(before, "when the device is taken alone");
+        stage.RequireMixedAsBefore("the device was taken alone");
+
+        // The block and the device change while it is held alone.
+        Expect(stage.core.SetBlockFrames(Block * 2), "another block length on a device held alone");
+        Require(stage.core.Stream().blockFrames == Block * 2 && HeldAlone(stage, "Speakers"), "The new block must play on the device held alone.");
+        Expect(stage.core.SetDevice(1), "hold another device alone");
+        Require(HeldAlone(stage, "Headphones"), "The other device must be held alone, and the first let go.");
+
+        // The program lets go: shared plays the same device and the request stays.
+        Expect(stage.core.SetExclusiveHeld(false), "let go of the device");
+        Require(SharedInItsPlace(stage, "Headphones") && !stage.core.ExclusiveHeld(), "Let go, the device must play shared with the request kept.");
+        // While it is let go nothing takes it: a change is the shared stream's.
+        Expect(stage.core.SetBlockFrames(Block), "another block length while the device is let go");
+        Require(SharedInItsPlace(stage, "Headphones") && stage.core.Stream().blockFrames == Block, "A change while let go must stay shared.");
+        stage.world.Set({"Headphones", "Speakers", "Monitor"});
+        stage.Run(700);
+        Require(SharedInItsPlace(stage, "Headphones"), "Nothing may take the device while the program lets go of it.");
+        Expect(stage.core.SetExclusiveHeld(true), "take the device again");
+        Require(HeldAlone(stage, "Headphones") && stage.core.Stream().blockFrames == Block, "Taken again, the device must be held alone as it was asked.");
+        stage.RequireTimeline(before, "held, let go and held again");
+        stage.RequireMixedAsBefore("the device was held, let go and held again");
+
+        // Shared by request: the device is let go for good. Holding is only remembered with another output asked for.
+        Expect(stage.core.SetOutput(OutputKind::Wasapi), "back to shared");
+        Require(stage.core.RequestedOutput() == OutputKind::Wasapi && stage.core.ActiveOutput() == OutputKind::Wasapi && stage.world.alone.empty(),
+                "Shared asked for, nothing is held alone.");
+        const std::size_t opens = stage.world.opened.size();
+        Expect(stage.core.SetExclusiveHeld(false), "let go with shared asked for");
+        Expect(stage.core.SetOutput(OutputKind::WasapiExclusive), "ask for the device alone while it is let go");
+        Require(SharedInItsPlace(stage, "Headphones") && stage.world.opened.size() == opens, "Asked for while let go, shared plays on and nothing opens.");
+        Expect(stage.core.SetExclusiveHeld(true), "take it");
+        Require(HeldAlone(stage, "Headphones"), "Taken, the device must be held alone.");
+
+        // Stress: held and let go 60 times in a row, without a frame in between. One stream at a time, the sound lives.
+        for (int round = 0; round < 60; ++round)
+        {
+            Expect(stage.core.SetExclusiveHeld(round % 2 != 0), "hold and let go in quick succession");
+            Require(stage.world.held.size() == 1, "One stream must hold the device at a time.");
+        }
+        Require(HeldAlone(stage, "Headphones"), "After the last take the device must be held alone.");
+        stage.RequireTimeline(before, "after 60 changes of hold");
+        stage.RequireMixedAsBefore("the device was held and let go 60 times");
+    }
+
+    // The system's default device changes while a device is held alone and none was chosen.
+    void TheDefaultDeviceIsFollowedAlone()
+    {
+        Stage stage({"Speakers", "Headphones"}, OutputKind::WasapiExclusive);
+        const std::uint64_t before = stage.core.Clock();
+        stage.world.Set({"Headphones", "Speakers"});
+        stage.Run(50);
+        Require(HeldAlone(stage, "Headphones"), "The new default device must be held alone.");
+        // A new default that cannot be held alone plays shared.
+        stage.world.notAlone = "Speakers";
+        stage.world.Set({"Speakers", "Headphones"});
+        stage.Run(50);
+        Require(SharedInItsPlace(stage, "Speakers"), "A default device that cannot be held alone must play shared.");
+        // What stands in follows the default as it is: it does not try to hold the next one by itself.
+        stage.world.Set({"Headphones", "Speakers"});
+        stage.Run(50);
+        Require(SharedInItsPlace(stage, "Headphones"), "The shared stream that stands in must follow the default device, shared.");
+        Expect(stage.core.SetExclusiveHeld(true), "take it");
+        Require(HeldAlone(stage, "Headphones"), "Asked, the default device must be held alone.");
+        stage.RequireTimeline(before, "through the changes of the default device");
+        stage.RequireMixedAsBefore("the default device changed under a device held alone");
+    }
+
+    void SharedPlaysForADeviceThatCannotBeHeld()
+    {
+        Stage stage({"Speakers", "Headphones"});
+        const std::uint64_t before = stage.core.Clock();
+        stage.world.aloneRefused = "The device's settings forbid it.";
+        Expect(stage.core.SetOutput(OutputKind::WasapiExclusive), "ask for a device that cannot be held alone");
+        Require(SharedInItsPlace(stage, "Speakers"), "Shared must play in place of a device that cannot be held alone.");
+        stage.Run(50);
+        Require(stage.Recorded("could not be held alone (The device's settings forbid it.)"), "The records must say why the device is not held alone.");
+        stage.RequireTimeline(before, "when the device cannot be held");
+        stage.RequireMixedAsBefore("the device could not be held alone");
+
+        // The core does not try again by itself: every try is a gap in the sound that is heard.
+        const std::size_t asked = stage.world.requests.size();
+        stage.world.Set({"Speakers", "Headphones", "Monitor"});
+        stage.Run(700);
+        Require(stage.world.requests.size() == asked && SharedInItsPlace(stage, "Speakers"), "Nothing may be opened again unasked while shared stands in.");
+        // A change by the program tries again, and the shared stream takes the change when the device still cannot be held.
+        Expect(stage.core.SetBlockFrames(Block * 2), "another block length while shared stands in");
+        Require(SharedInItsPlace(stage, "Speakers") && stage.core.Stream().blockFrames == Block * 2, "The shared stream must take the new block.");
+        Require(stage.world.requests.size() > asked + 1, "A change by the program must try the device alone again.");
+        Expect(stage.core.SetDevice(1), "another device while shared stands in");
+        Require(SharedInItsPlace(stage, "Headphones"), "The shared stream must go to the device asked for.");
+
+        // Once it can be held, the next ask takes it, with what was asked meanwhile.
+        stage.world.aloneRefused.reset();
+        Expect(stage.core.SetOutput(OutputKind::WasapiExclusive), "ask again");
+        Require(HeldAlone(stage, "Headphones") && stage.core.Stream().blockFrames == Block * 2, "Asked again, the device must be held alone.");
+        // Another device that cannot be held, chosen while one is held: shared plays that one. Back: held again.
+        stage.world.notAlone = "Speakers";
+        Expect(stage.core.SetDevice(0), "a device that takes no format alone");
+        Require(SharedInItsPlace(stage, "Speakers"), "A device that cannot be held alone must play shared.");
+        Expect(stage.core.SetDevice(1), "back to the device that can");
+        Require(HeldAlone(stage, "Headphones"), "The device that can be held alone must be held again.");
+        stage.RequireTimeline(before, "through every stand-in");
+        stage.RequireMixedAsBefore("shared stood in and gave way");
+
+        // Asked for from the start: held when it can be, shared when it cannot. A core starts either way.
+        Stage held({"Speakers"}, OutputKind::WasapiExclusive);
+        Require(HeldAlone(held, "Speakers"), "Asked for at the start, the device must be held alone.");
+        Stage refused({"Speakers"}, OutputKind::WasapiExclusive, "Another program holds the device.");
+        Require(SharedInItsPlace(refused, "Speakers") && refused.SoundLives(), "At the start too shared plays for a device that cannot be held.");
+    }
+
+    void ADeviceHeldAloneThatIsLostIsNotTakenAgain()
+    {
+        Stage stage({"Speakers", "Headphones"}, OutputKind::WasapiExclusive);
+        Expect(stage.core.SetDevice(1), "hold Headphones alone");
+        Require(HeldAlone(stage, "Headphones"), "The chosen device must be held alone.");
+        const std::uint64_t before = stage.core.Clock();
+
+        // It is unplugged while it plays: shared goes on, on the default device.
+        stage.world.Set({"Speakers"});
+        stage.world.lost = "The device was removed.";
+        stage.Run(50);
+        Require(SharedInItsPlace(stage, "Speakers"), "After the device is lost shared must play on the default device.");
+        Require(stage.Recorded("not taken again until the program asks"), "The records must say that the device is not taken again.");
+        stage.RequireTimeline(before, "when the device held alone is lost");
+        // It comes back, and the program changes the block: neither takes a device alone again.
+        stage.world.Set({"Speakers", "Headphones"});
+        stage.Run(700);
+        Expect(stage.core.SetBlockFrames(Block * 2), "another block length after the loss");
+        Require(SharedInItsPlace(stage, "Speakers"), "A lost device must not be taken again unasked.");
+        // The program asks.
+        Expect(stage.core.SetExclusiveHeld(true), "take a device alone again");
+        Require(HeldAlone(stage, "Speakers"), "Asked, a device must be held alone again.");
+        stage.RequireMixedAsBefore("a device held alone was lost and one was taken again");
+
+        // Lost with nothing left that opens: NoSound stands in. When a device opens again shared plays; alone only when asked.
+        stage.world.broken = "Speakers";
+        stage.world.lost = "The device was taken away.";
+        stage.Run(50);
+        Require(stage.core.ActiveOutput() == OutputKind::NoSound && stage.core.RequestedOutput() == OutputKind::WasapiExclusive && stage.world.held.empty(),
+                "With nothing to play on NoSound must stand in, the request kept.");
+        stage.world.broken.clear();
+        stage.Run(700);
+        Require(SharedInItsPlace(stage, "Speakers"), "A device that opens again after the loss must play shared.");
+        Expect(stage.core.SetOutput(OutputKind::WasapiExclusive), "ask for it alone");
+        Require(HeldAlone(stage, "Speakers"), "Asked, the device must be held alone.");
+
+        // A device that cannot be held, nor played shared: NoSound stands in, and its tries go alone first.
+        Expect(stage.core.SetExclusiveHeld(false), "let go");
+        stage.world.broken = "Speakers";
+        stage.world.lost = "The device was taken away.";
+        stage.Run(50);
+        Require(stage.core.ActiveOutput() == OutputKind::NoSound, "NoSound must stand in for a shared stream that is lost.");
+        Require(stage.core.SetExclusiveHeld(true).has_value() && stage.core.ExclusiveHeld(),
+                "While nothing opens the reason must be told, and the hold remembered.");
+        stage.world.broken.clear();
+        stage.Run(700);
+        Require(HeldAlone(stage, "Speakers"), "A try while NoSound stands in must take the device alone when the program holds it.");
+        stage.RequireTimeline(before, "through every loss");
     }
 
     void ThePlayingRateIsKept()
@@ -1040,6 +1261,10 @@ int TestSystemDevices()
         AStandInIsTriedAgainShortlyAfter();
         AFailedChangeGoesBack();
         ADeviceHeldAloneCanBeOpenedAgain();
+        ADeviceIsHeldAloneAndLetGo();
+        TheDefaultDeviceIsFollowedAlone();
+        SharedPlaysForADeviceThatCannotBeHeld();
+        ADeviceHeldAloneThatIsLostIsNotTakenAgain();
         ThePlayingRateIsKept();
         AKindWithoutAnOutputIsRefused();
         ChangesInQuickSuccession();

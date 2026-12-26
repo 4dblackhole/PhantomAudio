@@ -82,6 +82,10 @@ enum class OutputKind : std::uint8_t
     NoSound,
     // No device and no thread: every Update renders the blocks asked for (MP4 export, tests).
     Offline,
+    // WASAPI with the device held alone: nobody else is heard on it, and Windows' volume for this program does not
+    // reach it. Asked for by name only; Automatic never chooses it. When the device cannot be held (its settings forbid
+    // it, somebody else holds it, it takes no format at the rate) Wasapi plays in its place: Stream().kind tells.
+    WasapiExclusive,
 };
 
 inline constexpr int NoDevice = -1;
@@ -306,6 +310,12 @@ public:
     [[nodiscard]] OutputKind RequestedOutput() const noexcept;
     [[nodiscard]] StreamInfo Stream() const noexcept;
     [[nodiscard]] Result SetOutput(OutputKind kind);
+    // Whether a device asked for with WasapiExclusive is held now; true after Start. False lets go of it while the
+    // request stays: Wasapi plays on it meanwhile, so other programs are heard again (a game that is not in front).
+    // True takes it again, and Wasapi goes on playing when it cannot be taken: Stream().kind tells. Each change opens
+    // the device anew, which is a short gap in the sound. With another output asked for it is only remembered.
+    [[nodiscard]] Result SetExclusiveHeld(bool held);
+    [[nodiscard]] bool ExclusiveHeld() const noexcept;
     [[nodiscard]] int DeviceCount() const noexcept;
     [[nodiscard]] DeviceInfo Device(int index) const noexcept;
     // From then on the device is the chosen one and the default device is no longer followed. NoDevice lets go of the

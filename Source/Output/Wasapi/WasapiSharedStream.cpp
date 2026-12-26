@@ -1,11 +1,10 @@
 #include "Output/Wasapi/WasapiSharedStream.h"
 #include "Support/ContractFailure.h"
 #include "Output/Wasapi/WasapiError.h"
+#include "Output/Wasapi/WasapiStreamSupport.h"
 #include "Support/ComApartment.h"
 
-#include <avrt.h>
 #include <ksmedia.h>
-#include <objbase.h>
 
 #include <algorithm>
 #include <array>
@@ -13,68 +12,24 @@
 #include <system_error>
 #include <utility>
 
-#pragma comment(lib, "avrt.lib")
-#pragma comment(lib, "ole32.lib")
-
 namespace PhantomAudio
 {
 namespace
 {
     using Microsoft::WRL::ComPtr;
 
-    // Windows gives durations and position times in units of 100 ns.
-    constexpr std::int64_t TimeUnitsPerSecond = 10'000'000;
-    // How long the thread waits for a tick before it asks the device whether it is still there: a removed device
-    // stops signalling.
-    constexpr DWORD TickTimeoutMilliseconds = 200;
     // Reading the buffer's length or the position takes microseconds. What took longer than this does not belong to
     // one time: the length is read again, so many times at most, and the position waits for the next wake.
     constexpr std::int64_t ReadsPerSecond = 5'000;
     constexpr int MostBufferReads = 10;
 
-    struct FreeTaskMemory
-    {
-        void operator()(void* const memory) const noexcept { CoTaskMemFree(memory); }
-    };
-    using MixFormat = std::unique_ptr<WAVEFORMATEX, FreeTaskMemory>;
+    using MixFormat = WasapiMixFormat;
+    using AudioThreadPriority = WasapiThreadPriority;
+    constexpr std::int64_t TimeUnitsPerSecond = WasapiTimeUnitsPerSecond;
+    constexpr DWORD TickTimeoutMilliseconds = WasapiEventTimeoutMilliseconds;
 
-    [[nodiscard]] std::int64_t Now() noexcept
-    {
-        LARGE_INTEGER counter{};
-        QueryPerformanceCounter(&counter);
-        return counter.QuadPart;
-    }
-
-    [[nodiscard]] std::int64_t CounterFrequency() noexcept
-    {
-        LARGE_INTEGER frequency{};
-        QueryPerformanceFrequency(&frequency);
-        return frequency.QuadPart;
-    }
-
-    // Puts the thread in Windows' class for audio work, which runs before ordinary threads of every program. Without
-    // that service the thread takes the highest ordinary priority.
-    class AudioThreadPriority
-    {
-    public:
-        AudioThreadPriority() noexcept
-        {
-            DWORD task{};
-            registration_ = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
-            if (registration_ == nullptr)
-                static_cast<void>(SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL));
-        }
-        ~AudioThreadPriority()
-        {
-            if (registration_ != nullptr)
-                static_cast<void>(AvRevertMmThreadCharacteristics(registration_));
-        }
-        AudioThreadPriority(const AudioThreadPriority&) = delete;
-        AudioThreadPriority& operator=(const AudioThreadPriority&) = delete;
-
-    private:
-        HANDLE registration_{};
-    };
+    [[nodiscard]] std::int64_t Now() noexcept { return WasapiCounter(); }
+    [[nodiscard]] std::int64_t CounterFrequency() noexcept { return WasapiCounterFrequency(); }
 
     // Empty for a format the writer does not know.
     [[nodiscard]] std::optional<DeviceSampleFormat> SampleFormat(const WAVEFORMATEX& format) noexcept

@@ -58,11 +58,22 @@ struct SystemSettings
 //   tried again whenever its device list changes, a few times shortly after (a device that was just plugged is not
 //   ready at once), and whenever the program sets the output, the device, the rate or the block length.
 //
+// A device held alone (WASAPI exclusive). The program asks for it by name and the request stays whatever plays.
+// - It cannot be held (its settings, somebody else, no format at the rate): WASAPI shared plays in its place, on the
+//   same choice of device, rate and block length. Trying again costs a gap in the sound that is heard, so the core
+//   tries only when the program sets the output, the device, the rate or the block length, or takes the device again.
+// - The program lets go of it for a while (SetExclusiveHeld): WASAPI shared plays until it takes it again.
+// - It is lost while it plays: WASAPI shared plays on what is left, and the device is held again only when the
+//   program asks (the output, the device, or SetExclusiveHeld). A sound that was cut once is not cut again unasked.
+// - Shared does not open either: NoSound stands in as above, and its tries go the same way, exclusive first.
+//
 // The order of a change.
 // - Another device or block length on the output in use: stop, open (the output lets go of its device first), start.
 //   When that does not open, the stream that played is opened again, and NoSound stands in when that fails too. An
 //   output that holds its device alone (WASAPI exclusive, ASIO) can be opened again in no other order.
 // - Another kind of output: it is opened before the one in use stops, so a failure leaves the sound as it was.
+//   From one device output to another (shared to exclusive and back) the one in use lets go first, as above: they
+//   may want the same device.
 //
 // One timeline across the streams: when the output changes (another kind, block length or device, or a lost one
 // opened again), the mixer's clock, voices and buses go on.
@@ -98,6 +109,9 @@ public:
     [[nodiscard]] OutputKind RequestedOutput() const noexcept;
     [[nodiscard]] OutputKind ActiveOutput() const noexcept;
     [[nodiscard]] std::optional<std::string> SetOutput(OutputKind kind);
+    // System::SetExclusiveHeld (PhantomAudio.h).
+    [[nodiscard]] std::optional<std::string> SetExclusiveHeld(bool held);
+    [[nodiscard]] bool ExclusiveHeld() const noexcept { return exclusiveHeld_; }
     // The devices of the output in use, or of the one that waits while NoSound stands in; empty without one.
     [[nodiscard]] const std::vector<AudioDeviceInfo>& Devices() const noexcept;
     [[nodiscard]] std::optional<std::string> SetDevice(int deviceIndex);
@@ -157,17 +171,33 @@ private:
     // The output's thread: mixes the block, then tells the observer of it.
     void Render(const AudioOutputBlock& block) noexcept override;
 
-    // Makes an output of the kind the one in use, on the chosen device or the default one: the waiting output or a
-    // new one when the kind is another than the one in use, else Reopen.
+    // The kind of output a request opens now: the device is held alone only while the program holds it and it was
+    // not lost.
+    [[nodiscard]] OutputKind KindToOpen(OutputKind requested) const noexcept;
+    // Whether the output in use is the one the program's request opens now; false while another stands in.
+    [[nodiscard]] bool PlaysWanted() const noexcept;
+    // Makes the output a request opens the one in use, on the chosen device or the default one: Reopen when its kind
+    // plays already, Swap from one device output to another, else Bring. When the device cannot be held alone WASAPI
+    // shared plays as asked in its place, which is no failure.
     [[nodiscard]] std::optional<std::string> Use(OutputKind requested, std::optional<int> sampleRate, std::uint32_t blockFrames);
+    // Brings an output of another kind than the one in use: the waiting output or a new one (TakeOver).
+    [[nodiscard]] std::optional<std::string> Bring(OutputKind kind, std::optional<int> sampleRate, std::uint32_t blockFrames);
+    // From the device output in use to a device output of another kind: the one in use lets go of its device, then
+    // the other opens. When that fails, the shared output that closed plays as asked in place of an exclusive one
+    // (no failure); else the stream that played is opened again, and NoSound stands in when that fails too.
+    [[nodiscard]] std::optional<std::string> Swap(OutputKind kind, std::optional<int> sampleRate, std::uint32_t blockFrames);
+    // The device that was held alone ended by itself: lets go of it for good and plays through WASAPI shared.
+    [[nodiscard]] std::optional<std::string> LeaveLostDevice();
+    // Notes in the records that WASAPI shared plays because the device could not be held alone.
+    void RecordSharedStandIn(const std::string& reason);
     // Opens `next` while the output in use still plays, then stops that one and starts `next`. When it fails the
     // output in use plays on.
     [[nodiscard]] std::optional<std::string> TakeOver(IAudioOutput& next, std::optional<int> sampleRate, std::uint32_t blockFrames);
     // Opens the output in use again with another device, rate or block length. When it fails, the stream that played
     // is opened again, and NoSound stands in when that fails too.
     [[nodiscard]] std::optional<std::string> Reopen(std::optional<int> sampleRate, std::uint32_t blockFrames);
-    // The rate or the block length changed: back onto the waiting device output when there is one and it opens,
-    // else Reopen.
+    // The rate or the block length changed: Use, and when another output stands in and the wanted one still does not
+    // open, the one that stands in takes the change (Reopen).
     [[nodiscard]] std::optional<std::string> Apply(std::optional<int> sampleRate, std::uint32_t blockFrames);
     // Opens a stopped output and starts it. When it fails the output is closed.
     [[nodiscard]] std::optional<std::string> OpenAndStart(
@@ -281,6 +311,10 @@ private:
     std::optional<std::string> chosenDevice_;
     OutputKind requested_{OutputKind::Automatic};
     OutputKind active_{OutputKind::NoSound};
+    // Whether the program holds a device it asked for alone (SetExclusiveHeld), and whether that device ended by
+    // itself since the program last asked for it.
+    bool exclusiveHeld_{true};
+    bool exclusiveLost_{};
     std::optional<int> requestedRate_;
     std::uint32_t blockFrames_{};
     BlockObserver observer_{};
