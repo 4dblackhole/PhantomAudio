@@ -40,6 +40,7 @@ struct SystemSettings
     std::optional<int> device;
     std::optional<int> sampleRate;
     std::uint32_t blockFrames{256};
+    bool correctsDrift{};
     Limits limits;
     BlockObserver observer{};
     void* observerContext{}; // the program's, handed to its observer untouched
@@ -110,6 +111,9 @@ public:
     // Frames of the clock that one frame of the stream was worth in the block mixed last: 1 unless the stream plays
     // by a device's clock, and then what that clock is off the system's by once it has settled.
     [[nodiscard]] double ClockPace() const noexcept;
+    // System::SetCorrectsDrift (PhantomAudio.h).
+    void SetCorrectsDrift(bool corrects) noexcept;
+    [[nodiscard]] bool CorrectsDrift() const noexcept;
     // Goes up whenever the clock's relation to the system clock began anew: a stream started, or the clock stood
     // still to wait for its time.
     [[nodiscard]] std::uint64_t ClockEpoch() const noexcept { return clockEpoch_; }
@@ -186,6 +190,8 @@ private:
     [[nodiscard]] std::uint64_t RecordShifts();
     // Notes in the records how often the output ran out since the last note.
     void RecordStandstills();
+    // Notes in the records how often the sound was moved back to its time: at the first on a stream, then once a minute.
+    void RecordSlips();
     // The output whose devices the program sees: the one in use, or the waiting one. Null without a device output.
     [[nodiscard]] IAudioOutput* DeviceOutput() const noexcept;
     // The rate a stream that takes over the timeline is asked for: the mixer's while a voice is live.
@@ -241,6 +247,14 @@ private:
     std::atomic<std::uint64_t> standstillFrames_{};
     // QPC time of the last note of them in the records.
     std::int64_t standstillRecordTicks_{};
+    // Whether the sound is moved back to its time on a device whose clock is beyond the pace; read by the output's
+    // thread at every block.
+    std::atomic<bool> correctsDrift_{};
+    // How often it was moved since the last note, and by how many frames in all; written by the output's thread.
+    std::atomic<std::uint64_t> slips_{};
+    std::atomic<std::uint64_t> slippedFrames_{};
+    // QPC time of the last note of them in the records; none on this stream yet.
+    std::optional<std::int64_t> slipRecordTicks_;
     // The output that plays; null only when not even NoSound opened.
     std::unique_ptr<IAudioOutput> output_;
     // The device output while NoSound stands in for it: closed, kept for its device list and its notifications.

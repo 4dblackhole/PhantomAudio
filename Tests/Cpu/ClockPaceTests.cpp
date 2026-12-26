@@ -91,7 +91,17 @@ namespace
             const std::uint64_t clock = static_cast<std::uint64_t>(std::ceil(played));
             const AudioStreamJoin join = handover.Take(block, clock, static_cast<double>(clock) - played);
             played += static_cast<double>(join.skippedFrames);
+            played += join.slipFrames;
             skipped += join.skippedFrames;
+            if (join.slipFrames != 0)
+            {
+                const double seconds = static_cast<double>(deviceFrames) / Rate;
+                firstSlip = slips == 0 ? seconds : firstSlip;
+                lastSlip = seconds;
+                ++slips;
+                smallestSlip = std::min(smallestSlip, std::abs(join.slipFrames));
+                largestSlip = std::max(largestSlip, std::abs(join.slipFrames));
+            }
             held += join.heldFrames;
             shifts += join.shifted ? 1 : 0;
             pace = join.pace;
@@ -140,6 +150,12 @@ namespace
         std::uint64_t skipped{};
         std::uint64_t held{};
         int shifts{};
+        // How often the sound was moved back to its time, when, and by how many frames.
+        int slips{};
+        double firstSlip{};
+        double lastSlip{};
+        std::int32_t smallestSlip{Rate};
+        std::int32_t largestSlip{};
     };
 
     void TestPaceLoop()
@@ -272,6 +288,137 @@ namespace
         Check(far.highestPace <= 1.0 + ClockPaceLoop::Limit, "and its pace stays at the limit");
     }
 
+    [[nodiscard]] std::string Ppm(const double partsPerMillion)
+    {
+        return " (" + std::to_string(static_cast<int>(partsPerMillion)) + " ppm)";
+    }
+
+    // Blocks asked for up to a millisecond late, unevenly.
+    struct UnevenBlocks
+    {
+        std::uint32_t random{1};
+        std::int64_t operator()(int) noexcept
+        {
+            random = random * 1664525U + 1013904223U;
+            return static_cast<std::int64_t>((random >> 8) % 10001U);
+        }
+    };
+
+    void TestCorrectedDrift()
+    {
+        // A clock the pace matches plays the same either way, to the frame, block by block: also one that stands at
+        // the limit while it is learned.
+        for (const double partsPerMillion : {0.0, 13.0, -13.0, 100.0, -100.0, 200.0, -200.0, 500.0, -500.0, 900.0, -900.0, 990.0, -990.0, 1000.0, -1000.0})
+            for (const bool uneven : {false, true})
+            {
+                PacedTimeline whole(partsPerMillion / 1e6), corrected(partsPerMillion / 1e6);
+                corrected.handover.CorrectDrift(true);
+                UnevenBlocks late;
+                bool same = true;
+                for (int block = 0; block < 180 * BlocksPerSecond; ++block)
+                {
+                    const std::int64_t ticks = uneven ? late(block) : 0;
+                    whole.Step(ticks);
+                    corrected.Step(ticks);
+                    same = same && whole.played == corrected.played && whole.pace == corrected.pace;
+                }
+                Check(same && corrected.slips == 0, "a device within the pace sounds the same whether drift is corrected or not" + Ppm(partsPerMillion));
+            }
+
+        // A clock beyond it: left whole the sound parts by the rest; corrected it is moved back at every half a
+        // millisecond and stays at its time.
+        for (const double partsPerMillion : {1100.0, -1100.0, 1500.0, -1500.0, 3000.0, -3000.0})
+        {
+            PacedTimeline whole(partsPerMillion / 1e6), corrected(partsPerMillion / 1e6);
+            corrected.handover.CorrectDrift(true);
+            static_cast<void>(whole.Play(60, 0.0));
+            static_cast<void>(corrected.Play(60, 0.0));
+            const double wholeBefore = whole.line, before = corrected.line;
+            const int slipsBefore = corrected.slips, shiftsBefore = corrected.shifts;
+            static_cast<void>(whole.Play(540, 0.0));
+            double lowest = before, highest = before;
+            for (int block = 0; block < 540 * BlocksPerSecond; ++block)
+            {
+                corrected.Step();
+                lowest = std::min(lowest, corrected.line);
+                highest = std::max(highest, corrected.line);
+            }
+            const double every = 540.0 / std::max(corrected.slips - slipsBefore, 1);
+            std::cout << "a device clock " << partsPerMillion << " ppm off, the last 9 of 10 minutes: left whole the sound parted by "
+                      << (whole.line - wholeBefore) / FramesPerMillisecond << " ms; corrected it kept within "
+                      << (highest - lowest) / FramesPerMillisecond << " ms, moved every " << every << " s by "
+                      << corrected.smallestSlip / FramesPerMillisecond << " to " << corrected.largestSlip / FramesPerMillisecond
+                      << " ms, first after " << corrected.firstSlip << " s\n";
+            Check(whole.slips == 0 && std::abs(whole.line - wholeBefore) > 30.0 * FramesPerMillisecond, "left whole the sound parts from its time" + Ppm(partsPerMillion));
+            Check(highest - lowest < 0.6 * FramesPerMillisecond, "corrected it stays at its time however long it plays" + Ppm(partsPerMillion));
+            Check(corrected.shifts == shiftsBefore, "and is not cut for it" + Ppm(partsPerMillion));
+            const double rest = std::abs(partsPerMillion) / 1000.0 - 1.0;
+            Check(std::abs(every * rest - 0.5) < 0.1, "it is moved as often as the rest takes to make half a millisecond" + Ppm(partsPerMillion));
+            Check(corrected.smallestSlip >= 24 && corrected.largestSlip <= 29, "each time by about half a millisecond" + Ppm(partsPerMillion));
+            Check(std::abs(std::abs(PartsPerMillion(corrected.pace)) - 1000.0) < 1e-6, "while the pace stays at its limit" + Ppm(partsPerMillion));
+        }
+
+        // Unevenly timed blocks: moved less often and by more, and still nothing adds up.
+        PacedTimeline uneven(3000.0 / 1e6);
+        uneven.handover.CorrectDrift(true);
+        UnevenBlocks blocks;
+        const auto late = [&blocks](const int block) { return blocks(block); };
+        static_cast<void>(uneven.Play(60, 0.0, late));
+        const double unevenAt = uneven.line;
+        const double unevenOff = uneven.Play(840, unevenAt, late) / FramesPerMillisecond;
+        std::cout << "3000 ppm off with blocks up to 1 ms late, 14 minutes: within " << unevenOff << " ms\n";
+        Check(unevenOff < 1.5, "unevenly timed blocks do not lead the sound away");
+    }
+
+    void TestCorrectionTurnedOnAndOff()
+    {
+        // Turned on while it plays: the sound stays where it is heard then. Turned off: it parts again from there.
+        PacedTimeline timeline(1500.0 / 1e6);
+        static_cast<void>(timeline.Play(60, 0.0));
+        double at = timeline.line;
+        timeline.handover.CorrectDrift(true);
+        timeline.Step();
+        Check(std::abs(timeline.line - at) < 1.0, "turning the correction on moves nothing by itself");
+        Check(timeline.Play(120, at) < 0.6 * FramesPerMillisecond && timeline.slips > 100, "from then on the sound stays at its time");
+        const int slips = timeline.slips;
+        at = timeline.line;
+        timeline.handover.CorrectDrift(false);
+        static_cast<void>(timeline.Play(120, at));
+        Check(timeline.slips == slips && std::abs(timeline.line - at) > 40.0 * FramesPerMillisecond, "turned off it is left whole again");
+
+        // Over and over: no move but the ones the drift asks for.
+        PacedTimeline flicked(1500.0 / 1e6);
+        static_cast<void>(flicked.Play(60, 0.0));
+        for (int turn = 0; turn < 2000; ++turn)
+        {
+            flicked.handover.CorrectDrift(turn % 2 == 0);
+            flicked.Step();
+        }
+        Check(flicked.slips == 0, "turned on and off at every block the sound is never moved");
+
+        // Another device takes over: on its time at once, and matched or corrected by its own clock.
+        PacedTimeline changed(3000.0 / 1e6);
+        changed.handover.CorrectDrift(true);
+        static_cast<void>(changed.Play(60, 0.0));
+        const double before = changed.line;
+        for (const double partsPerMillion : {100.0, -1500.0, 50.0, 3000.0})
+        {
+            // The new device's frames go on from where the system clock is.
+            const double now = changed.device.SystemFrames(static_cast<double>(changed.deviceFrames));
+            changed.device.off = partsPerMillion / 1e6;
+            changed.deviceFrames = static_cast<std::uint64_t>(std::ceil(now * (1.0 + changed.device.off)));
+            changed.handover.Begin(Rate, TicksPerSecond, true, true);
+            static_cast<void>(changed.Play(60, before));
+            const int slipsBefore = changed.slips;
+            const double off = changed.Play(60, before) / FramesPerMillisecond;
+            std::cout << "then a device " << partsPerMillion << " ppm off: within " << off << " ms of the first one's time in its second minute, "
+                      << changed.slips - slipsBefore << " moves\n";
+            // What it parted by while the new clock was learned stays: a quarter of a minute at the most.
+            Check(off < 10.0, "the new device plays near the first one's time" + Ppm(partsPerMillion));
+            Check((changed.slips == slipsBefore) == (std::abs(partsPerMillion) <= 1000.0), "only a clock beyond the pace is corrected" + Ppm(partsPerMillion));
+        }
+    }
+
     // ---- A source read at a pace ----
 
     // Frame k is a sine of `hertz` on the left and k / RampFrames on the right.
@@ -325,7 +472,7 @@ namespace
         // At a pace of 1 the source comes out as it is, later by what is read ahead.
         {
             PacedSource paced;
-            paced.Begin(BlockFrames);
+            paced.Begin(BlockFrames, Rate);
             ProbeSource source(1000.0);
             const double behind = paced.Behind();
             std::vector<float> out;
@@ -345,7 +492,7 @@ namespace
         for (const double pace : {1.0 + 100e-6, 1.0 - 100e-6, 1.0 + ClockPaceLoop::Limit, 1.0 - ClockPaceLoop::Limit})
         {
             PacedSource paced;
-            paced.Begin(BlockFrames);
+            paced.Begin(BlockFrames, Rate);
             ProbeSource source(1000.0);
             const double first = -paced.Behind();
             std::vector<float> out;
@@ -370,7 +517,7 @@ namespace
         for (const double hertz : {1000.0, 10000.0, 15000.0, 18000.0, 20000.0})
         {
             PacedSource paced;
-            paced.Begin(BlockFrames);
+            paced.Begin(BlockFrames, Rate);
             ProbeSource source(hertz);
             std::vector<float> out;
             RenderPaced(paced, source, BlocksPerSecond, 1.0 + 100e-6, out);
@@ -384,7 +531,7 @@ namespace
 
         // Skipped frames are the source's to take, once, also in a block longer than was told and in one of no frames.
         PacedSource paced;
-        paced.Begin(64);
+        paced.Begin(64, Rate);
         ProbeSource source(1000.0);
         std::vector<float> out(static_cast<std::size_t>(BlockFrames) * 2);
         AudioOutputBlock asked;
@@ -413,6 +560,94 @@ namespace
             asksOfTheHeap = watch.Count();
         }
         Check(asksOfTheHeap == 0, "reading at a pace asks nothing of the heap");
+    }
+
+    // How rough a line of samples is at its roughest: its fourth difference, which a tone of the low and middle band
+    // hardly has and a jump has in full.
+    [[nodiscard]] double Roughest(const std::vector<float>& stereo, const std::size_t first, const std::size_t last)
+    {
+        double roughest = 0.0;
+        for (std::size_t frame = first; frame + 4 < last; ++frame)
+        {
+            const auto at = [&](const std::size_t offset) { return static_cast<double>(stereo[(frame + offset) * 2]); };
+            roughest = std::max(roughest, std::abs(at(0) - 4.0 * at(1) + 6.0 * at(2) - 4.0 * at(3) + at(4)));
+        }
+        return roughest;
+    }
+
+    void TestMovingThePlace()
+    {
+        // The place moves by the frames asked for, forward and back, in blocks shorter and longer than the fade, and
+        // the sound goes over from the one place to the other without a jump.
+        constexpr double Pace = 1.0 + ClockPaceLoop::Limit;
+        constexpr int FadeFrames = static_cast<int>(PacedSource::FadeSeconds * Rate + 0.5);
+        for (const std::uint32_t blockFrames : {32U, 128U, 480U, 1000U})
+            for (const std::int32_t slip : {24, -24, 96, -96})
+            {
+                PacedSource paced;
+                paced.Begin(blockFrames, Rate);
+                ProbeSource source(440.0);
+                const double first = -paced.Behind();
+                const auto blocks = static_cast<int>(9600 / blockFrames);
+                const int moved = blocks / 2;
+                std::vector<float> out(static_cast<std::size_t>(blocks) * blockFrames * 2);
+                bool accounted = true;
+                for (int block = 0; block < blocks; ++block)
+                {
+                    AudioOutputBlock asked;
+                    asked.frames = blockFrames;
+                    asked.samples = std::span<float>(out).subspan(static_cast<std::size_t>(block) * blockFrames * 2, static_cast<std::size_t>(blockFrames) * 2);
+                    paced.Render(source, asked, Pace, block == moved ? slip : 0);
+                    const double given = first + static_cast<double>(block + 1) * blockFrames * Pace + (block >= moved ? slip : 0);
+                    accounted = accounted && std::abs(static_cast<double>(source.given) - paced.Behind() - given) < 1e-6;
+                }
+                const std::size_t at = static_cast<std::size_t>(moved) * blockFrames;
+                double furthest = 0.0, between = 0.0;
+                for (std::size_t frame = 256; frame < out.size() / 2; ++frame)
+                {
+                    const double old = first + static_cast<double>(frame) * Pace;
+                    const double place = static_cast<double>(out[frame * 2 + 1]) * ProbeSource::RampFrames;
+                    if (frame < at)
+                        furthest = std::max(furthest, std::abs(place - old));
+                    else if (frame >= at + FadeFrames)
+                        furthest = std::max(furthest, std::abs(place - old - slip));
+                    else
+                        between = std::max({between, std::min(old, old + slip) - place, place - std::max(old, old + slip)});
+                }
+                const std::string name = " (" + std::to_string(slip) + " frames, blocks of " + std::to_string(blockFrames) + ")";
+                Check(furthest < 0.05 && accounted, "the place is moved by the frames asked for" + name + ": " + std::to_string(furthest));
+                Check(between < 0.05, "and the sound lies between the two places on the way" + name);
+                const double calm = Roughest(out, 1000, 3000), rough = Roughest(out, at - 64, at + FadeFrames + 64);
+                Check(rough < calm + 0.01, "nothing in the sound jumps" + name + ": " + std::to_string(rough) + " beside " + std::to_string(calm));
+            }
+
+        // What the fade spares: the same move as a cut.
+        ProbeSource tone(440.0);
+        std::vector<float> cut(4000);
+        for (std::size_t frame = 0; frame < cut.size() / 2; ++frame)
+            cut[frame * 2] = tone.Left(static_cast<double>(frame < 1000 ? frame : frame + 24));
+        Check(Roughest(cut, 900, 1100) > 0.05, "a cut without a fade does jump: " + std::to_string(Roughest(cut, 900, 1100)));
+
+        // A move longer than the longest is cut to it, and moves one after another ask nothing of the heap.
+        PacedSource paced;
+        paced.Begin(BlockFrames, Rate);
+        ProbeSource source(440.0);
+        std::vector<float> out(static_cast<std::size_t>(BlockFrames) * 2);
+        AudioOutputBlock asked;
+        asked.frames = BlockFrames;
+        asked.samples = out;
+        std::size_t asksOfTheHeap = 0;
+        {
+            const AllocationWatch watch;
+            for (int block = 0; block < 1000; ++block)
+                paced.Render(source, asked, Pace, block % 2 == 0 ? 24 : -24);
+            asksOfTheHeap = watch.Count();
+        }
+        Check(asksOfTheHeap == 0, "moving the place asks nothing of the heap");
+        const double before = static_cast<double>(source.given) - paced.Behind();
+        paced.Render(source, asked, 1.0, 100000);
+        const double after = static_cast<double>(source.given) - paced.Behind();
+        Check(std::abs(after - before - BlockFrames - PacedSource::LongestSlipSeconds * Rate) < 1e-6, "a longer move than the longest is cut to it");
     }
 
     // ---- A System on a device ten minutes long ----
@@ -553,10 +788,11 @@ namespace
     {
         double pace{1.0};
         std::uint64_t clock{};
+        std::vector<std::string> records;
     };
 
     // A System plays the saw by its start clock on the test's device for `seconds`.
-    [[nodiscard]] Played PlayOnTheDevice(Listening& listening, const int seconds)
+    [[nodiscard]] Played PlayOnTheDevice(Listening& listening, const int seconds, const bool correctsDrift = false)
     {
         listening.lines.reserve(static_cast<std::size_t>(seconds) * BlocksPerSecond);
         SystemCore core([&listening](const OutputKind kind) -> std::unique_ptr<IAudioOutput> {
@@ -566,8 +802,10 @@ namespace
         });
         SystemSettings settings;
         settings.blockFrames = BlockFrames;
+        settings.correctsDrift = correctsDrift;
         settings.limits.voices = 4;
-        Check(!core.Start(settings).has_value(), "a System starts on the device");
+        listening.core = &core;
+        Check(!core.Start(settings).has_value() && core.CorrectsDrift() == correctsDrift, "a System starts on the device");
         const std::variant<SoundId, std::string> sound = core.CreateSound(std::make_shared<SawSource>());
         MixerVoiceStart start;
         start.startClock = listening.sawStartClock;
@@ -575,7 +813,7 @@ namespace
         Check(plays, "the saw plays by its start clock");
         for (int second = 0; second < seconds; ++second)
             core.Update();
-        const Played played{.pace = core.ClockPace(), .clock = core.Clock()};
+        const Played played{.pace = core.ClockPace(), .clock = core.Clock(), .records = core.TakeRecords()};
         core.Shutdown();
         return played;
     }
@@ -619,6 +857,42 @@ namespace
             Check(std::abs(static_cast<double>(clock) - systemFrames) < 0.5 * FramesPerMillisecond + 16.0,
                   "the clock counted the system clock's frames" + name + ": " + std::to_string(clock) + " for " + std::to_string(systemFrames));
             Check(listening.betweenFrames > 0.01, "what is heard there is read between the timeline's frames" + name);
+        }
+    }
+
+    void TestASystemThatCorrectsDrift()
+    {
+        // Ten minutes on a device 1500 ppm off: a sound scheduled by the clock is heard at its time.
+        constexpr int Seconds = 600;
+        for (const double partsPerMillion : {1500.0, -1500.0})
+        {
+            Listening listening{.device = DeviceClock{partsPerMillion / 1e6}, .sawStartClock = Rate / 10, .lines = {}};
+            const Played played = PlayOnTheDevice(listening, Seconds, true);
+            constexpr std::size_t FirstMinute = 60U * BlocksPerSecond;
+            Check(listening.lines.size() > 2 * FirstMinute, "the saw is heard" + Ppm(partsPerMillion));
+            if (listening.lines.size() <= 2 * FirstMinute)
+                continue;
+            const auto [lowest, highest] = std::minmax_element(listening.lines.begin() + FirstMinute, listening.lines.end());
+            std::cout << "a System that corrects drift on a device " << partsPerMillion << " ppm off: after a minute the sound kept within "
+                      << (*highest - *lowest) / FramesPerMillisecond << " ms for nine more\n";
+            Check(*highest - *lowest < 0.7 * FramesPerMillisecond, "a sound scheduled by the clock is heard at its time" + Ppm(partsPerMillion));
+            const auto told = std::ranges::count_if(played.records, [](const std::string& record) { return record.find("moved back to its time") != std::string::npos; });
+            Check(told == 1, "the records tell of it, and not at every move: " + std::to_string(told));
+        }
+
+        // On usual devices the program's choice changes no sample.
+        for (const double partsPerMillion : {13.0, 200.0, -950.0})
+        {
+            std::vector<float> heard[2];
+            std::vector<double> paces[2];
+            for (const bool corrects : {false, true})
+            {
+                Listening listening{.device = DeviceClock{partsPerMillion / 1e6}, .sawStartClock = Rate / 10, .lines = {}};
+                listening.heard = &heard[corrects ? 1 : 0];
+                listening.paces = &paces[corrects ? 1 : 0];
+                static_cast<void>(PlayOnTheDevice(listening, 60, corrects));
+            }
+            Check(!heard[0].empty() && heard[0] == heard[1] && paces[0] == paces[1], "a device within the pace plays the same samples either way" + Ppm(partsPerMillion));
         }
     }
 
@@ -789,7 +1063,7 @@ namespace
 
         RecordedSource timeline(plain.heard);
         PacedSource reader;
-        reader.Begin(BlockFrames);
+        reader.Begin(BlockFrames, Rate);
         std::vector<float> expected(static_cast<std::size_t>(BlockFrames) * 2);
         double furthest = 0.0;
         std::size_t differing = 0;
@@ -820,8 +1094,12 @@ int TestClockPace()
     TestDeviceClocks();
     TestShiftOnAMatchedDevice();
     TestClocksBeyondTheLimit();
+    TestCorrectedDrift();
+    TestCorrectionTurnedOnAndOff();
     TestPacedSource();
+    TestMovingThePlace();
     TestTenMinutesOnADevice();
+    TestASystemThatCorrectsDrift();
     TestAStreamWithoutItsOwnClock();
     TestStreamAndReverbUnderAPace();
     return failureCount;

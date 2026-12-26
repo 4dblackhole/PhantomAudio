@@ -257,6 +257,7 @@ struct Config
     int device{NoDevice};
     int sampleRate{DeviceRate};
     std::uint32_t blockFrames{256};
+    bool correctsDrift{}; // System::SetCorrectsDrift
     Limits limits;
     BlockObserver observer{};
     void* observerContext{}; // the program's, handed to `observer` untouched
@@ -308,6 +309,13 @@ public:
     // Frames from a block being mixed to its being heard, as the device said of the newest block (with the few
     // frames a device's stream is read ahead to keep the system clock's pace).
     [[nodiscard]] std::uint32_t OutputLatencyFrames() const noexcept;
+    // What becomes of a device whose clock is further off the system's than the pace can match (a thousandth; usual
+    // devices are off by a hundredth of that, and sound the same either way). False: the sound is left whole and parts
+    // from the system clock by the rest. True: whenever it is half a millisecond off its time it is moved back there,
+    // fading from the one place to the other over a few milliseconds. Holds from the next block, for every stream; what
+    // the sound parted by before it is turned on is not made up for.
+    void SetCorrectsDrift(bool corrects) noexcept;
+    [[nodiscard]] bool CorrectsDrift() const noexcept;
     // Goes up whenever the clock's relation to the system clock began anew: a stream started, or the clock stood
     // still to wait. Whoever estimates the clock between blocks from BlockObserver's history forgets it then.
     [[nodiscard]] std::uint64_t ClockEpoch() const noexcept;

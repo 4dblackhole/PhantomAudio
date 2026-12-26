@@ -292,7 +292,11 @@ namespace
         check(system.Start(OfflineConfig(heard)).failure == nullptr, "Offline starts");
         system.Update();
         const std::uint64_t epoch = system.ClockEpoch();
+        check(!system.CorrectsDrift(), "drift is not corrected unless the program asks for it");
+        system.SetCorrectsDrift(true);
+        check(system.CorrectsDrift(), "the program can ask for it while it plays");
         check(system.SetBlockFrames(Block / 2).failure == nullptr, "another block length");
+        check(system.CorrectsDrift(), "and a new stream keeps what was asked for");
         check(system.Stream().blockFrames == Block / 2 && system.Clock() == Block, "the new stream plays on the same clock");
         check(system.ClockEpoch() != epoch, "and begins a new epoch of it");
         system.Update();

@@ -74,6 +74,7 @@ Result System::Start(const Config& config)
     settings.device = config.device == NoDevice ? std::nullopt : std::optional<int>(config.device);
     settings.sampleRate = config.sampleRate == DeviceRate ? std::nullopt : std::optional<int>(config.sampleRate);
     settings.blockFrames = config.blockFrames;
+    settings.correctsDrift = config.correctsDrift;
     settings.limits = config.limits;
     settings.observer = config.observer;
     settings.observerContext = config.observerContext;
@@ -161,6 +162,16 @@ Result System::SetSampleRate(const int sampleRate)
 Result System::SetBlockFrames(const std::uint32_t blockFrames)
 {
     return state_->Answer(state_->core.SetBlockFrames(blockFrames));
+}
+
+void System::SetCorrectsDrift(const bool corrects) noexcept
+{
+    state_->core.SetCorrectsDrift(corrects);
+}
+
+bool System::CorrectsDrift() const noexcept
+{
+    return state_->core.CorrectsDrift();
 }
 
 std::uint64_t System::Clock() const noexcept
