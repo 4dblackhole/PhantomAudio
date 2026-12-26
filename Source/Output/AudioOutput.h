@@ -6,6 +6,7 @@
 #include "PhantomAudio.h"
 
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -73,6 +74,21 @@ struct AudioOutputRequest
     std::uint32_t blockFrames{};
 };
 
+// The block lengths an output opens as they are asked for: `least`, then every `step` frames more, up to `most`. A
+// shorter length opens `least`, one between two of them the next one up, and a longer one the output's own
+// (AudioOutputStream::ownBlockFrames).
+struct AudioBlockLengths
+{
+    std::uint32_t least{};
+    std::uint32_t most{};
+    std::uint32_t step{1};
+
+    // An output that opens one length only.
+    [[nodiscard]] static constexpr AudioBlockLengths Only(const std::uint32_t frames) noexcept { return {frames, frames, 1}; }
+    // An output that paces itself and takes whatever it is asked for.
+    [[nodiscard]] static constexpr AudioBlockLengths Any() noexcept { return {1, std::numeric_limits<std::uint32_t>::max(), 1}; }
+};
+
 // What an output opened: the stream's format and timing, which the mixer takes as they are.
 struct AudioOutputStream
 {
@@ -90,6 +106,10 @@ struct AudioOutputStream
     // by a few parts in a million. Whoever keeps a timeline on such a stream matches its pace to the system clock
     // (AudioStreamHandover). False for a stream the system clock paces (NoSound) and for one that follows none.
     bool ownClock{};
+    // The block the output opens when none is asked for (AudioOutputRequest::blockFrames 0), and the lengths it opens
+    // when one is, both on the device and at the rate of this stream.
+    std::uint32_t ownBlockFrames{};
+    AudioBlockLengths blockLengths;
 };
 
 // What an output noticed since the last Update.

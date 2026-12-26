@@ -11,7 +11,7 @@
 | 실패 | `Result{failure}`, `Made<Id>{id, failure}`. `failure`가 null이면 성공이고, 글은 같은 `System`의 다음 호출까지 산다 |
 | sound·voice·bus·효과 | `SoundId`·`VoiceId`·`BusId`·`EffectId`(slot과 generation). 대상이 사라진 id는 아무것도 가리키지 않는다. 기본값 `BusId`는 master bus다 |
 | 장치 이름 | `DeviceInfo::name`(UTF-8). 다음 `Update`나 출력을 바꾸는 호출까지 산다 |
-| 없을 수 있는 값 | `NoDevice`(-1), `DeviceRate`(0), `NoClock` |
+| 없을 수 있는 값 | `NoDevice`(-1), `DeviceRate`(0), `DeviceBlock`(0), `NoClock` |
 | 블록마다 알림 | `BlockObserver` 함수 포인터. 출력 스레드에서 불리므로 lock·할당·대기를 하지 않는다 |
 | 기록 | `TakeRecords`가 `RecordSink` 함수에 한 줄씩 준다 |
 
@@ -84,11 +84,16 @@
 | 프로그램이 고르지 않음 | 시스템 기본 장치에서 재생하고, 기본 장치가 바뀌면 따라간다 |
 | 프로그램이 고름(`Config::device`, `SetDevice`) | 그 장치가 있는 동안 거기서 재생한다. 기본 장치가 바뀌어도 그대로다. 목록에서 자리가 바뀌면 `Stream().device`가 따라간다 |
 | 재생 중인 장치를 고름 | 다시 열지 않고 고른 것으로만 적는다 |
+| 고른 것을 놓음(`SetDevice(NoDevice)`) | 기본 장치에서 재생하고 다시 따라간다. 고른 장치가 기본 장치였으면 다시 열지 않는다. 기본 장치가 열리지 않으면 이유를 돌려주고 고른 장치가 그대로 고른 것으로 남는다 |
 | 고른 장치가 사라짐 | 고른 것을 잊고 기본 장치로 간다. 그 뒤로는 기본 장치를 따라간다 |
 | 장치를 잃음 | 남은 장치로 다시 연다 |
 | 아무것도 열리지 않음 | NoSound가 대신 재생한다(`Stream().kind`는 `NoSound`, `RequestedOutput`은 그대로). 소리는 들리지 않고 timeline은 이어진다 |
 | NoSound가 대신하는 동안 | 장치 출력은 닫힌 채 목록과 알림을 위해 남는다. 장치 목록이 바뀔 때, 대신한 뒤 0.5·1.5·4초에, 프로그램이 출력·장치·rate·블록 길이를 정할 때 다시 연다 |
 | 고르기·블록 길이 변경이 실패 | 이유를 돌려주고 재생하던 stream을 다시 연다. 고른 것은 바뀌지 않는다 |
+
+블록 길이(`Config::blockFrames`, `SetBlockFrames`)는 요청이다. `DeviceBlock`은 장치의 기본 블록을 연다. `Stream()`이 연 길이
+(`blockFrames`)와, 이 장치·rate에서 `DeviceBlock`이 여는 길이(`deviceBlockFrames`), 요청한 대로 열리는 길이
+(`leastBlockFrames`부터 `blockStepFrames`씩 `mostBlockFrames`까지)를 알려 준다([버퍼와 주파수](Output.md#버퍼와-주파수)).
 
 바꾸는 순서:
 

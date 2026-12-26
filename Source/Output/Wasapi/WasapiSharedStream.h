@@ -45,6 +45,10 @@ public:
         std::uint64_t clockFrequency{};
         std::uint32_t blockFrames{};
         std::uint32_t bufferFrames{};
+        // The block of the normal buffer, and the lengths that open as asked for: the small buffer's periods and the
+        // normal one. Frames of the stream.
+        std::uint32_t ownBlockFrames{};
+        AudioBlockLengths blockLengths;
     };
 
     // Opens a stream on the device without playing. Another rate than the device's own is converted by Windows. A
@@ -61,6 +65,8 @@ public:
     [[nodiscard]] int SampleRate() const noexcept { return parts_.period.streamRate; }
     [[nodiscard]] std::uint32_t BlockFrames() const noexcept { return parts_.blockFrames; }
     [[nodiscard]] std::uint32_t BufferFrames() const noexcept { return parts_.bufferFrames; }
+    [[nodiscard]] std::uint32_t OwnBlockFrames() const noexcept { return parts_.ownBlockFrames; }
+    [[nodiscard]] AudioBlockLengths BlockLengths() const noexcept { return parts_.blockLengths; }
 
     // `source` is borrowed until Stop returns. The stream is not playing yet.
     [[nodiscard]] std::optional<std::string> Start(IAudioOutputSource& source);

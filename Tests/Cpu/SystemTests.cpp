@@ -284,6 +284,31 @@ namespace
         check(system.AddEffect(BusId{7, 7}, EffectKind::Reverb).failure != nullptr, "so is a bus that is not there");
     }
 
+    void TheOutputsOwnBlockAndTheDefaultDevice(Checks& check)
+    {
+        System system;
+        Config config;
+        config.output = OutputKind::NoSound;
+        config.sampleRate = Rate;
+        config.blockFrames = DeviceBlock;
+        check(system.Start(config).failure == nullptr, "NoSound starts without a block length");
+        const StreamInfo own = system.Stream();
+        check(own.deviceBlockFrames > 0 && own.blockFrames == own.deviceBlockFrames, "DeviceBlock opens the output's own block");
+        // An output without a device paces itself and takes whatever it is asked for.
+        check(own.leastBlockFrames == 1 && own.blockStepFrames == 1 && own.mostBlockFrames > own.deviceBlockFrames,
+              "the stream tells the block lengths that open as asked for");
+        check(system.SetBlockFrames(Block / 4).failure == nullptr && system.Stream().blockFrames == Block / 4,
+              "a length asked for opens");
+        check(system.Stream().deviceBlockFrames == own.deviceBlockFrames, "and the output's own block is still told");
+        check(system.SetBlockFrames(DeviceBlock).failure == nullptr && system.Stream().blockFrames == own.deviceBlockFrames,
+              "DeviceBlock goes back to the output's own block");
+        // NoDevice lets go of a choice; with none made, and no devices, it has nothing to do.
+        check(system.SetDevice(NoDevice).failure == nullptr, "following the default device with nothing chosen is no failure");
+        check(Says(system.SetDevice(0).failure, "no devices"), "an output without devices refuses a choice with a reason");
+        system.Shutdown();
+        check(Says(system.SetDevice(NoDevice).failure, "not running"), "a System that does not run refuses it with a reason");
+    }
+
     void AChangeOfStreamKeepsTheClock(Checks& check)
     {
         Heard heard;
@@ -378,6 +403,7 @@ int TestSystem()
     BusesShapeTheirVoices(check);
     EffectsChangeTheirBus(check);
     AChangeOfStreamKeepsTheClock(check);
+    TheOutputsOwnBlockAndTheDefaultDevice(check);
     TheClockStartsOverOnlyWithTheRate(check);
     ABlockAsksNothingOfTheHeap(check);
     return check.Failures();
