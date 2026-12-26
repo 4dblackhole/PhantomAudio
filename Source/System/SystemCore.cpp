@@ -22,6 +22,8 @@ namespace
     constexpr double MillisecondsPerSecond = 1000.0;
     // The sound that is moved back to its time again and again is noted this often.
     constexpr std::int64_t SlipRecordSeconds = 60;
+    // A device that keeps changing its latency is noted this often.
+    constexpr std::int64_t LatencyRecordSeconds = 10;
     // The model of a program's main thread, so entering it here never stands in the way of the program entering it.
     constexpr unsigned long ClientApartment = COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE;
     // When the waiting device output is tried again after NoSound stood in, without a change of the device list.
@@ -187,6 +189,7 @@ void SystemCore::Update()
 
     RecordStandstills();
     RecordSlips();
+    RecordLatencyChanges();
     if (const std::uint64_t skipped = handoverFrames_.exchange(0, std::memory_order_relaxed); skipped != 0)
         records_.push_back("audio: " + std::to_string(skipped) + " frames passed while the output changed; the timeline moved on by them");
     const std::uint64_t held = heldFrames_.exchange(0, std::memory_order_relaxed);
@@ -200,8 +203,8 @@ void SystemCore::Update()
     Collect();
 }
 
-// What the output's thread made up for because the device moved the sound while the stream played. Returns the
-// frames the timeline waited.
+// What the output's thread made up for because the device took too few or too many frames while the stream played.
+// Returns the frames the timeline waited.
 std::uint64_t SystemCore::RecordShifts()
 {
     const std::uint64_t shifts = shifts_.exchange(0, std::memory_order_relaxed);
@@ -209,10 +212,10 @@ std::uint64_t SystemCore::RecordShifts()
     const std::uint64_t held = shiftHeldFrames_.exchange(0, std::memory_order_relaxed);
     streamShifts_ += shifts;
     if (skipped != 0)
-        records_.push_back("audio: the output began to play " + std::to_string(skipped) + " frames later; the timeline skipped them (" +
+        records_.push_back("audio: the output took " + std::to_string(skipped) + " frames too few while it played; the timeline skipped them (" +
                            std::to_string(streamShifts_) + " shifts on this stream)");
     if (held != 0)
-        records_.push_back("audio: the output began to play " + std::to_string(held) + " frames earlier; it played silence while the timeline waited (" +
+        records_.push_back("audio: the output took " + std::to_string(held) + " frames too many while it played; it played silence while the timeline waited (" +
                            std::to_string(streamShifts_) + " shifts on this stream)");
     return held;
 }
@@ -244,6 +247,20 @@ void SystemCore::RecordSlips()
     const std::uint64_t frames = slippedFrames_.exchange(0, std::memory_order_relaxed);
     records_.push_back("audio: the device's clock is further off than the pace can match; the sound was moved back to its time " +
                        std::to_string(slips) + " times, by " + std::to_string(frames) + " frames in all");
+}
+
+void SystemCore::RecordLatencyChanges()
+{
+    if (latencyChanges_.load(std::memory_order_relaxed) == 0)
+        return;
+    const std::int64_t now = TicksNow();
+    if (latencyRecordTicks_ && now - *latencyRecordTicks_ < LatencyRecordSeconds * TicksPerSecond())
+        return;
+    latencyRecordTicks_ = now;
+    const std::uint64_t changes = latencyChanges_.exchange(0, std::memory_order_relaxed);
+    const std::int64_t frames = latencyChangedFrames_.exchange(0, std::memory_order_relaxed);
+    records_.push_back("audio: the device's latency changed " + std::to_string(changes) + " times, by " + std::to_string(frames) +
+                       " frames in all; everything is heard that much later (earlier when negative)");
 }
 
 void SystemCore::Recover(const std::string& reason)
@@ -529,6 +546,11 @@ void SystemCore::Render(const AudioOutputBlock& block) noexcept
     waitIsShift_ = join.shifted || (waitIsShift_ && waitedFrames_ != 0);
     if (join.shifted)
         shifts_.fetch_add(1, std::memory_order_relaxed);
+    if (join.latencyFrames != 0)
+    {
+        latencyChanges_.fetch_add(1, std::memory_order_relaxed);
+        latencyChangedFrames_.fetch_add(join.latencyFrames, std::memory_order_relaxed);
+    }
     if (join.slipFrames != 0)
     {
         slips_.fetch_add(1, std::memory_order_relaxed);
@@ -697,7 +719,7 @@ std::optional<std::string> SystemCore::StartOn(IAudioOutput& output, const Audio
     }
     const std::int64_t ticksPerSecond = TicksPerSecond();
     ++clockEpoch_;
-    handover_.Begin(stream.sampleRate, ticksPerSecond, stream.realTime, stream.ownClock);
+    handover_.Begin(stream.sampleRate, ticksPerSecond, stream.realTime, stream.ownClock, stream.blockFrames, stream.bufferFrames);
     paces_ = stream.realTime && stream.ownClock;
     if (paces_)
         paced_.Begin(stream.blockFrames, stream.sampleRate);
@@ -706,6 +728,7 @@ std::optional<std::string> SystemCore::StartOn(IAudioOutput& output, const Audio
     waitIsShift_ = false;
     streamShifts_ = 0;
     slipRecordTicks_.reset();
+    latencyRecordTicks_.reset();
     return output.Start(*this);
 }
 
