@@ -81,6 +81,30 @@ namespace
         check(PeriodFrames(Least, 44100) == 132 && LeastPeriodFrames(Least, 44100) == 133,
               "the fewest frames of a period are no shorter than it");
         check(AlignedPeriodUnits(LeastPeriodFrames(Least, 44100), 44100) >= Least, "asking for those frames is at least the period");
+        // A least period that is a whole number of frames rounded to a unit: 128 frames at 48 kHz are 26666.67 units.
+        constexpr std::int64_t Rounded = 26'667;
+        check(LeastPeriodFrames(Rounded, Rate) == 128 && LeastPeriodFrames(Rounded - 1, Rate) == 128 &&
+                  LeastPeriodFrames(Rounded + 1, Rate) == 129,
+              "a least period that was rounded up is no frame longer");
+        check(ExclusivePeriodUnits(LeastPeriodFrames(Rounded, Rate), Rate, Default, Rounded) == Rounded,
+              "asking for the fewest frames opens the device's least period");
+    }
+
+    // Whatever whole number of frames a device can do, its period in units gives those frames back.
+    void TheLeastFramesSurviveTheUnits(Checks& check)
+    {
+        constexpr std::array Rates{44'100, 48'000, 88'200, 96'000, 176'400, 192'000};
+        constexpr std::uint32_t MostFrames = 4096;
+        bool kept = true, fewest = true;
+        for (const int rate : Rates)
+            for (std::uint32_t frames = 1; frames <= MostFrames; ++frames)
+            {
+                const std::int64_t units = AlignedPeriodUnits(frames, rate);
+                kept = kept && LeastPeriodFrames(units, rate) == frames;
+                fewest = fewest && LeastPeriodFrames(units + 1, rate) == frames + 1;
+            }
+        check(kept, "the period of 1 to 4096 frames gives the same frames at every rate");
+        check(fewest, "a period one unit longer takes one frame more");
     }
 
     // A device held exclusively, in simulated QPC time: its periods by a clock of its own, a little off QPC, and the
@@ -176,6 +200,7 @@ int TestExclusiveOutput()
     Checks check;
     FormatsAreAskedBestFirst(check);
     ThePeriodFitsTheDevice(check);
+    TheLeastFramesSurviveTheUnits(check);
     UnansweredPeriodsAreCounted(check);
     TheLatencyIsThePeriodLeftAndTheDevice(check);
     return check.Failures();

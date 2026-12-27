@@ -26,8 +26,10 @@ std::uint32_t PeriodFrames(const std::int64_t periodUnits, const int sampleRate)
 
 std::uint32_t LeastPeriodFrames(const std::int64_t periodUnits, const int sampleRate) noexcept
 {
-    const double frames = static_cast<double>(periodUnits) * sampleRate / static_cast<double>(PeriodUnitsPerSecond);
-    return static_cast<std::uint32_t>(std::max(0.0, std::ceil(frames)));
+    // A device writes its period in whole units, rounded: the period of 128 frames at 48 kHz is 26667 units, a little
+    // over 128 frames. So the frames are held against the period as it is asked for, not against the exact one.
+    const std::uint32_t nearest = PeriodFrames(periodUnits, sampleRate);
+    return AlignedPeriodUnits(nearest, sampleRate) >= periodUnits ? nearest : nearest + 1;
 }
 
 std::int64_t AlignedPeriodUnits(const std::uint32_t frames, const int sampleRate) noexcept

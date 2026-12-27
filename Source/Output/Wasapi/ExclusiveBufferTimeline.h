@@ -18,7 +18,7 @@ inline constexpr std::int64_t PeriodUnitsPerSecond = 10'000'000;
 
 // The frames of a period at a rate, to the nearest frame.
 [[nodiscard]] std::uint32_t PeriodFrames(std::int64_t periodUnits, int sampleRate) noexcept;
-// The fewest frames whose period is no shorter than `periodUnits`.
+// The fewest frames whose period, written as AlignedPeriodUnits writes it, is no shorter than `periodUnits`.
 [[nodiscard]] std::uint32_t LeastPeriodFrames(std::int64_t periodUnits, int sampleRate) noexcept;
 // The period of `frames` at a rate, as Windows wants it written when it names the frames itself
 // (AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED): to the nearest unit.
