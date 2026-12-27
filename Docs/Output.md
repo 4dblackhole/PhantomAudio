@@ -200,7 +200,9 @@ NoSound는 버퍼를 가진 장치처럼 군다(`AudioOutputPacer`). 깰 때마�
 - 버퍼는 주기와 같은 길이다. `AudioOutputStream`의 `blockFrames`와 `bufferFrames`가 같고, 첫 블록도 다른 블록과 같은 길이다.
 - 장치가 길이가 맞지 않는다고 하면(`AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED`) 장치가 알려 준 프레임 수의 주기로 한 번 더 연다. 그래서 연 길이가
   요청과 다를 수 있고, 실제 값은 `blockFrames`다.
-- `ownBlockFrames`는 기본 주기, `blockLengths`는 가장 짧은 주기부터 기본 주기까지다.
+- `ownBlockFrames`는 기본 주기, `blockLengths`는 가장 짧은 주기부터 기본 주기까지다. 장치는 주기를 100 ns 단위로 반올림해 알려 주므로,
+  가장 짧은 길이는 반올림한 주기가 그 값 이상인 가장 적은 프레임 수다(48 kHz에서 26667이면 128). 장치는 길이의 정렬 간격을 알려 주지 않아
+  `step`은 1이다.
 
 ### 스레드와 건너뛴 길이
 
